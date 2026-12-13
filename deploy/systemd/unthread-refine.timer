@@ -1,0 +1,26 @@
+# Nightly trigger for the change-gated refine (unthread-refine.service).
+#
+# Fires once a day at 05:00 (VPS local time), comfortably after the threading
+# day-cut (config.THREAD_DAY_CUT_HOUR = 4am in THREAD_TZ) so a day's
+# conversations are closed before disentangle/merge run over them. The
+# change-gate makes it free on quiet days, so the cadence is safe to keep daily.
+#
+# Persistent=true runs a missed trigger on next boot (e.g. the VPS was down at
+# 05:00), so a refine isn't skipped for a whole day after downtime.
+#
+# Place at: /etc/systemd/system/unthread-refine.timer (via install-units.sh)
+# Enable:   Systemctl enable --now unthread-refine.timer
+# Inspect:  Systemctl list-timers unthread-refine.timer
+
+[Unit]
+Description=Nightly unthread refine (change-gated)
+
+[Timer]
+OnCalendar=*-*-* 05:00:00
+Persistent=true
+# Spread the wakeup a little so it doesn't land on the exact minute every host in
+# a fleet would pick (harmless here, good hygiene).
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target

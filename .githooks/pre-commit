@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# pre-commit: Block secrets and private data (phone numbers, WhatsApp ids,
+# contact names) in the lines a commit adds. See README "Private data guard".
+#
+# Install: ln -s ../../.githooks/pre-commit .git/hooks/pre-commit
+set -euo pipefail
+
+if ! command -v gitleaks >/dev/null; then
+  echo "pre-commit: gitleaks not found. Install it: brew install gitleaks" >&2
+  exit 1
+fi
+gitleaks git --pre-commit --staged --redact --no-banner
+python3 "$(git rev-parse --show-toplevel)/check_private_data.py" --staged

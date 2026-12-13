@@ -1,0 +1,438 @@
+#!/usr/bin/env bash
+# ut: One-command ops for unthread, run from the Mac.
+#
+# A thin verb dispatcher over the pieces that already exist: The VPS NOPASSWD
+# helpers (unthread-deploy / unthread-maint) reached over SSH, plus the local
+# frontend build. It exists so routine ops are ONE command with an obvious name,
+# instead of remembering which of deploy-frontend.sh / unthread-deploy /
+# unthread-maint / install-units.sh applies to a given change. The deploy
+# itself lives here now. deploy/deploy.sh is a shim that forwards to this.
+#
+#   ut deploy [opts]     push HEAD → build SPA + bridge → deploy backend → rsync
+#                        SPA → health check. Over-deploys all THREE halves every
+#                        time (cheap, never "did I ship the right one?") and
+#                        verifies the installed bridge is the binary it just
+#                        built. Warns if this deploy touched systemd units /
+#                        helper scripts / sudoers: Those live in root-owned paths
+#                        and need the structural install below (they can't go
+#                        through the NOPASSWD helpers).
+#                          user@host   deploy to this target instead of the default
+#                          --no-push   skip the origin push. The backend deploy is
+#                                      a `git pull` on the box, so it only ever
+#                                      sees commits already on origin: Use this
+#                                      ONLY for a local-only SPA/bridge iteration
+#                                      (both build from the local tree).
+#   ut units             print the one root command for the structural tier.
+#   ut analyze           run the deterministic pipeline on the VPS. Free except
+#                        its summarize step (Gemini Flash-Lite, content-hash
+#                        cached: Cents at most).
+#   ut refine [--full]   change-gated PAID refine. Cents/run. The gated form also
+#                        SCOPES itself to the chats whose messages moved since
+#                        their last refine (exact: A scoped pass is
+#                        byte-identical for its chats).
+#                        --Full forces an unscoped pass over everything, which is
+#                        what to run after retuning tau / window / day-cut.
+#   ut transcribe        PAID: Transcribe the voice messages that have none, and
+#                        summarize the long ones. Last 30 days only, so it never
+#                        buys the backlog: ~a cent a month. Cached by the AUDIO's
+#                        hash, so a re-run is free and a phone backfill does not
+#                        re-buy a transcript it supersedes.
+#   ut interests         PAID interest pass: Expand terms, retrieve from FTS,
+#                        judge the survivors. Verdicts cache (rejects too), so a
+#                        re-run over unchanged messages is free. ~$0.04 to
+#                        backfill the seeded set.
+#   ut interests-dry     candidate counts only, judges nothing. Run this on a new
+#                        or re-worded interest first: The count is what the spend
+#                        guard trips on.
+#   ut interests-seed    insert the sample interests. Idempotent.
+#   ut interests-reexpand  interests-dry, but discards cached terms first. Use
+#                        after an expansion-prompt change. A prose edit already
+#                        re-expands on its own.
+#   ut interests-terms   free, read-only: What each search term retrieved and how
+#                        much of it the judge kept. `only` is the accepts no
+#                        other term catches: The real cost of dropping a term.
+#   ut interests-score   free, read-only: The judge's precision/recall against
+#                        your own "not relevant" labels. The one number that says
+#                        whether a change helped. Empty until the UI collects any.
+#   ut interests-list    free, read-only: Each interest, its accepted hits and how
+#                        many of them were judged in the last 7 days. What the
+#                        nightly actually found, per interest.
+#   ut interests-recheck paid (~$0.03), writes nothing: Re-judge a sample and show
+#                        where today's judge disagrees with the cached verdicts.
+#                        What to use while interests-score has no labels, but a
+#                        disagreement says something CHANGED, not that it improved.
+#   ut eval-disentangle  paid (~$1.80), writes nothing: Run several models over the
+#                        same sample of our own busy days and compare them. No
+#                        public benchmark measures conversation disentanglement,
+#                        so this is the only evidence there is for a model swap.
+#   ut eval-checks [models] [runs] [--prompts FILE]
+#                        paid (~$0.02 a model), writes nothing: Run the hand-judged
+#                        regression checks for the disentangle PROMPT. Each one
+#                        is a grouping I read a day and decided by hand, so this
+#                        says whether a prompt edit broke something we already
+#                        knew. Re-running an unchanged prompt is free.
+#                        A CSV of models scores each one on the same days:
+#                          ut eval-checks gpt-5.6-luna,gemini-3.8-flash
+#                        Runs (1-9) asks each model again, since one cut can be
+#                        luck. ~$0.02 per model and run, and cached runs are free.
+#                        --prompts FILE scores draft prompts (JSON, name ->
+#                        template) beside the shipped one, with no deploy:
+#                          ut eval-checks gpt-6-luna 3 --prompts drafts.json
+#                        eval-disentangle also compares models, but with no
+#                        ground truth. Prefer this when the checks cover it.
+#   ut eval-prompts FILE [days]
+#                        paid (~$3 at 100 days, one draft): Judge draft prompts
+#                        (JSON, name -> template) against the shipped one over
+#                        [days] (default 100) sampled from the whole archive.
+#                        Prints each day where they differ, with the judge's
+#                        reason: Where to write the next eval-checks.
+#   ut interests-rejudge paid (~$0.25): Drop every cached verdict and judge again.
+#                        Only after the judge itself changed. A prose edit already
+#                        re-judges on its own. Snapshots the DB first.
+#   ut interests-rename  free: Forget the generated interest titles so the app
+#                        derives fresh ones on the next read. For after the
+#                        naming prompt changes. No verdict is invalidated.
+#   ut backup            snapshot the prod DB (VACUUM INTO, as the service user).
+#   ut logs [N] [SINCE [UNTIL]]
+#                        tail N backend log lines (default 50). SINCE/UNTIL in
+#                        server time: YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS].
+#   ut bridge-logs [N] [SINCE [UNTIL]]
+#                        tail N bridge log lines (default 50): Capture, sends,
+#                        read-state write-back. The only view into the bridge
+#                        from here: It journals as the service user.
+#   ut bridge-settings   free, read-only: Mute / pin / archive as WHATSAPP holds
+#                        them, from whatsmeow's own store. Ours is a separate
+#                        thing (thread_mutes). Mute and pin feed the app. Empty
+#                        output means the `regular_low` app-state collection has
+#                        not synced: Check `ut bridge-logs` for LTHash errors.
+#   ut status            backend service status.
+#   ut health            curl /api/health.
+#   ut sql '<query>'     run a READ-ONLY SQL query against the prod DB and print
+#                        the result (opened read-only as the service user, for
+#                        debugging data only). Query is piped over stdin, so no
+#                        quoting gymnastics: Wa sql 'SELECT count(*) FROM messages'
+#   ut thread <id>       dump one thread's raw message rows (chronological).
+#   ut actions [N]       last N user actions (default 50) from the audit trail:
+#                        archive/snooze/save/send/react, newest first. The triage
+#                        tables are last-write-wins, so this is the only record of
+#                        WHEN you hid something: Start here for "why is this back?".
+#   ut push-log [N]      last N notification decisions (default 40), newest first,
+#                        from BOTH ends: The server's fan-out, then what each
+#                        device held, closed and drew. The server alone can never
+#                        answer "why did this notification appear?": Every rule
+#                        about drawing and suppressing runs in the service worker.
+#   ut runs [N]          per-step report of the last N pipeline runs (default 5):
+#                        what each analyze/refine step did to the thread, message
+#                        and mark counts, plus the LLM calls it actually paid for.
+#                        Threads are re-cut on every run, so the count moves by
+#                        design: This is how you tell a normal swing from a bug.
+#   ut feedback          free, read-only: My OPEN ideas and gripes about the app,
+#                        typed into its hamburger menu, oldest first. Each carries
+#                        the screen it was written on, which is usually the half
+#                        of a one-line note that makes it actionable.
+#   ut feedback-all      the same pile with the closed notes back in, each with
+#                        the day it was closed. A "feedback #N" in a code comment
+#                        points in here.
+#   ut feedback-done <id>  close one of those, once it is built or rejected. It
+#                        marks the note done and never deletes it, so the id
+#                        keeps meaning what the comment citing it meant.
+#   ut feedback-open <id>  reopen one. The undo for feedback-done.
+#   ut push-reset        delete every push subscription. Browsers with
+#                        notifications on re-subscribe on their next app open.
+#                        Use after a domain move.
+#   ut doctor            READ-ONLY invariant check (ghost threads, unclassified
+#                        messages). Nonzero exit on a violation.
+#   ut help
+#
+# Config via env, or as KEY=value lines in UNTHREAD_CONFIG (default
+# ~/.config/unthread/ut.env, outside the repo). The env wins over the file:
+#   UNTHREAD_HOST       ssh target        (required, e.g. you@vps.example.com)
+#   UNTHREAD_URL        public base URL   (required, e.g. https://app.example.com)
+#   WEB_ROOT            remote web root   (default /var/www/unthread)
+#   UNTHREAD_CODE_DIR   remote code dir   (default /opt/unthread)
+#   SSH_OPTS            extra ssh options (e.g. '-p 2222')
+#
+# Everything here runs UNPRIVILEGED from the Mac: SSH + the existing NOPASSWD
+# helpers. No root, no new trust. The structural tier (install-units.sh) stays a
+# separate, deliberate root action: See `ut units`.
+
+set -euo pipefail
+
+# Renamed from bin/wa (2026-12): A stale name would be ignored silently.
+if [ -n "${WA_CONFIG:-}" ] || [ -f "${HOME}/.config/unthread/wa.env" ]; then
+    echo "ut: Rename WA_CONFIG to UNTHREAD_CONFIG and ~/.config/unthread/wa.env to ut.env" >&2
+    exit 2
+fi
+UNTHREAD_CONFIG="${UNTHREAD_CONFIG:-${HOME}/.config/unthread/ut.env}"
+if [ -f "${UNTHREAD_CONFIG}" ]; then
+    while IFS='=' read -r key value || [ -n "${key}" ]; do
+        [[ "${key}" =~ ^[A-Z_][A-Z0-9_]*$ ]] || continue
+        value="${value%\"}"; value="${value#\"}"; value="${value%\'}"; value="${value#\'}"
+        [ -n "${!key:-}" ] || export "${key}=${value}"
+    done < "${UNTHREAD_CONFIG}"
+fi
+TARGET="${UNTHREAD_HOST:-}"
+BASE_URL="${UNTHREAD_URL:-}"
+WEB_ROOT="${WEB_ROOT:-/var/www/unthread}"
+UNTHREAD_CODE_DIR="${UNTHREAD_CODE_DIR:-/opt/unthread}"
+SSH_OPTS="${SSH_OPTS:-}"
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+require() {
+    [ -n "$2" ] && return
+    echo "ut: $1 is not set: Put it in ${UNTHREAD_CONFIG} or the env" >&2
+    exit 2
+}
+
+ssh_() { require UNTHREAD_HOST "${TARGET}"; ssh ${SSH_OPTS} "${TARGET}" "$@"; }
+
+# The header comment IS the help text. Print it up to the first non-comment line
+# rather than a fixed line range, so editing the header can't desync the help.
+usage() {
+    awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"
+}
+
+health() {
+    require UNTHREAD_URL "${BASE_URL}"
+    echo "=== GET ${BASE_URL}/api/health ==="
+    curl -fsS "${BASE_URL}/api/health" && echo
+}
+
+# If the git pull this deploy just ran touched the structural files, they need
+# the root-tier install. We derive the pulled commit range from unthread-
+# deploy's own `git pull` output (stateless: Reflects exactly this deploy) and
+# diff it locally against the structural paths: The systemd units, the sudoers
+# drop-in, and the two scripts install-units.sh copies into root-owned paths. The
+# REST of deploy/ runs from the Mac and needs no install: Matching all of
+# deploy/*.sh here just cried wolf on every deploy-script edit.
+warn_if_structural_changed() {
+    local deploy_out="$1" range
+    range="$(printf '%s\n' "${deploy_out}" \
+        | sed -n 's/^Updating \([0-9a-f]\{7,\}\)\.\.\([0-9a-f]\{7,\}\).*/\1..\2/p' \
+        | head -1)"
+    [ -n "${range}" ] || return 0   # "Already up to date." → nothing pulled
+    local changed
+    changed="$(git -C "${REPO_ROOT}" diff --name-only "${range}" -- \
+        deploy/systemd deploy/sudoers.d \
+        deploy/maint.sh deploy/unthread-deploy.sh deploy/install-units.sh \
+        2>/dev/null || true)"
+    [ -n "${changed}" ] || return 0
+    cat >&2 <<EOF
+
+⚠  Structural files changed in this deploy:
+$(printf '     %s\n' ${changed})
+   The routine deploy does NOT install these (they live in root-owned paths).
+   Install them once by running this ON THE VPS as real root:
+       su -c 'bash ${UNTHREAD_CODE_DIR}/deploy/install-units.sh'
+   (\`ut units\` prints the same command.)
+EOF
+}
+
+cmd_deploy() {
+    local push=1
+    for arg in "$@"; do
+        case "${arg}" in
+            --no-push) push=0 ;;
+            -*) echo "ut deploy: unknown flag '${arg}'" >&2; exit 2 ;;
+            *)  TARGET="${arg}" ;;
+        esac
+    done
+    require UNTHREAD_HOST "${TARGET}"
+    require UNTHREAD_URL "${BASE_URL}"
+
+    cd "${REPO_ROOT}"
+
+    # Before the push, so a failing test stops the deploy before anything leaves.
+    echo "=== test SPA (web/) ==="
+    ( cd "${REPO_ROOT}/web" && npm ci && npm test )
+
+    if [ "${push}" = 1 ]; then
+        echo "=== push HEAD → origin ==="
+        git push origin HEAD
+    else
+        echo "=== skipping push (--no-push): the backend deploys whatever is on origin ==="
+    fi
+
+    echo "=== build SPA (web/) ==="
+    ( cd "${REPO_ROOT}/web" && npm run build )
+
+    # The bridge is the third half. It does NOT come from the origin pull (the VPS
+    # has no Go), so it has to be built here and staged for unthread-deploy.
+    bash "${REPO_ROOT}/deploy/build-bridge.sh" "${TARGET}"
+
+    echo "=== backend deploy on ${TARGET} (sudo unthread-deploy) ==="
+    # Stream live AND capture (to detect the pulled commit range afterwards).
+    local tmp; tmp="$(mktemp)"
+    trap 'rm -f "${tmp}"' RETURN
+    ssh_ 'sudo unthread-deploy' 2>&1 | tee "${tmp}"
+
+    bash "${REPO_ROOT}/deploy/build-bridge.sh" "${TARGET}" --verify
+
+    echo "=== rsync web/dist → ${TARGET}:${WEB_ROOT} ==="
+    rsync -a --delete ${SSH_OPTS:+-e "ssh ${SSH_OPTS}"} \
+        "${REPO_ROOT}/web/dist/" "${TARGET}:${WEB_ROOT}/"
+
+    health
+    warn_if_structural_changed "$(cat "${tmp}")"
+
+    echo
+    echo "Deployed to ${TARGET}. Hard-refresh the app if the SPA changed."
+}
+
+cmd_units() {
+    cat <<EOF
+Structural install (systemd units / helper scripts / sudoers / lock). Needs real
+root: It writes root-owned files, so it deliberately can't go through the
+NOPASSWD helpers. Run on the VPS:
+
+    su -c 'bash ${UNTHREAD_CODE_DIR}/deploy/install-units.sh'
+
+Only needed when files under deploy/systemd, deploy/*.sh, or deploy/sudoers.d
+change (a normal \`ut deploy\` warns you when that happens).
+EOF
+}
+
+cmd_refine() {
+    case "${1:-}" in
+        --full) ssh_ 'sudo unthread-maint refine' ;;
+        "")     ssh_ 'sudo unthread-maint refine-if-changed' ;;
+        *)      echo "ut refine: unknown option '${1}' (use --full)" >&2; exit 2 ;;
+    esac
+}
+
+# Read-only SQL against the prod DB. The query is piped to the remote helper over
+# stdin (not interpolated into the remote command), so there's no quoting or
+# injection surface here: The query text never touches a shell.
+cmd_sql() {
+    if [ $# -lt 1 ] || [ -z "${1}" ]; then
+        echo "usage: ut sql 'SELECT ...'   (read-only)" >&2
+        exit 2
+    fi
+    printf '%s' "$1" | ssh_ 'sudo unthread-maint sql'
+}
+
+# Dump one thread's raw rows. Validate the id is numeric LOCALLY: It IS
+# interpolated into the remote command string, so a non-numeric value could
+# otherwise inject. The helper re-validates too.
+cmd_thread() {
+    if ! printf '%s' "${1:-}" | grep -qE '^[0-9]+$'; then
+        echo "usage: ut thread <numeric-id>" >&2
+        exit 2
+    fi
+    ssh_ "sudo unthread-maint thread $1"
+}
+
+# The drafts go over stdin, and only the day count is interpolated, so it is
+# validated here. The helper re-validates.
+cmd_eval_prompts() {
+    if [ ! -f "${1:-}" ] || ! printf '%s' "${2:-100}" | grep -qE '^[0-9]{1,3}$'; then
+        echo "usage: ut eval-prompts FILE [days]" >&2
+        exit 2
+    fi
+    ssh_ "sudo unthread-maint eval-prompts ${2:-100}" < "$1"
+}
+
+# Optional CSV of model names, interpolated into the remote command string, so
+# validate the characters here. The helper re-validates.
+cmd_eval_checks() {
+    if [ -z "${1:-}" ]; then
+        ssh_ 'sudo unthread-maint eval-checks'
+        return
+    fi
+    if ! printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._,-]{0,200}$' \
+        || ! printf '%s' "${2:-1}" | grep -qE '^[1-9]$' \
+        || { [ -n "${3:-}" ] && { [ "$3" != "--prompts" ] || [ ! -f "${4:-}" ]; }; }; then
+        echo "usage: ut eval-checks [model[,model...]] [runs 1-9] [--prompts FILE]" >&2
+        exit 2
+    fi
+    if [ -n "${3:-}" ]; then
+        ssh_ "sudo unthread-maint eval-checks $1 ${2:-1} prompts" < "$4"
+    else
+        ssh_ "sudo unthread-maint eval-checks $1 ${2:-1}"
+    fi
+}
+
+# Same reasoning as cmd_thread: The count IS interpolated into the remote command
+# string, so validate it as numeric here. The helper re-validates.
+cmd_actions() {
+    local n="${1:-50}"
+    if ! printf '%s' "${n}" | grep -qE '^[0-9]+$'; then
+        echo "usage: ut actions [count]" >&2
+        exit 2
+    fi
+    ssh_ "sudo unthread-maint actions ${n}"
+}
+
+# Same reasoning as cmd_actions: The count is interpolated into the remote
+# command string, so validate it as numeric here. The helper re-validates.
+cmd_runs() {
+    local n="${1:-5}"
+    if ! printf '%s' "${n}" | grep -qE '^[0-9]+$'; then
+        echo "usage: ut runs [count]" >&2
+        exit 2
+    fi
+    ssh_ "sudo unthread-maint runs ${n}"
+}
+
+# Same reasoning as cmd_actions: The count is interpolated into the remote
+# command string, so validate it as numeric here. The helper re-validates.
+cmd_push_log() {
+    local n="${1:-40}"
+    if ! printf '%s' "${n}" | grep -qE '^[0-9]+$'; then
+        echo "usage: ut push-log [count]" >&2
+        exit 2
+    fi
+    ssh_ "sudo unthread-maint push-log ${n}"
+}
+
+# Same reasoning as cmd_thread: The id IS interpolated into the remote command
+# string, so validate it as numeric here. The helper re-validates, and its UPDATE
+# names one table and one column, but these WRITE, so they get the check twice
+# over. $1 is the verb, already one of the two literals below.
+cmd_feedback_mark() {
+    if ! printf '%s' "${2:-}" | grep -qE '^[0-9]+$'; then
+        echo "usage: ut $1 <numeric-id>" >&2
+        exit 2
+    fi
+    ssh_ "sudo unthread-maint $1 $2"
+}
+
+case "${1:-help}" in
+    deploy)  shift; cmd_deploy "$@" ;;
+    units)   shift; cmd_units "$@" ;;
+    analyze) shift; ssh_ 'sudo unthread-maint analyze' ;;
+    refine)  shift; cmd_refine "$@" ;;
+    transcribe) shift; ssh_ 'sudo unthread-maint transcribe' ;;
+    sql)     shift; cmd_sql "$@" ;;
+    thread)  shift; cmd_thread "$@" ;;
+    actions) shift; cmd_actions "$@" ;;
+    push-log) shift; cmd_push_log "$@" ;;
+    runs)    shift; cmd_runs "$@" ;;
+    doctor)  shift; ssh_ 'sudo unthread-maint doctor' ;;
+    feedback) shift; ssh_ 'sudo unthread-maint feedback' ;;
+    feedback-all) shift; ssh_ 'sudo unthread-maint feedback-all' ;;
+    feedback-done) shift; cmd_feedback_mark feedback-done "${1:-}" ;;
+    feedback-open) shift; cmd_feedback_mark feedback-open "${1:-}" ;;
+    push-reset) shift; ssh_ 'sudo unthread-maint push-reset' ;;
+    interests)      shift; ssh_ 'sudo unthread-maint interests' ;;
+    interests-dry)  shift; ssh_ 'sudo unthread-maint interests-dry' ;;
+    interests-seed) shift; ssh_ 'sudo unthread-maint interests-seed' ;;
+    interests-reexpand) shift; ssh_ 'sudo unthread-maint interests-reexpand' ;;
+    interests-terms) shift; ssh_ 'sudo unthread-maint interests-terms' ;;
+    interests-score) shift; ssh_ 'sudo unthread-maint interests-score' ;;
+    interests-list) shift; ssh_ 'sudo unthread-maint interests-list' ;;
+    interests-recheck) shift; ssh_ 'sudo unthread-maint interests-recheck' ;;
+    eval-disentangle) shift; ssh_ 'sudo unthread-maint eval-disentangle' ;;
+    eval-prompts) shift; cmd_eval_prompts "$@" ;;
+    eval-checks) shift; cmd_eval_checks "$@" ;;
+    interests-rejudge) shift; ssh_ 'sudo unthread-maint interests-rejudge' ;;
+    interests-rename) shift; ssh_ 'sudo unthread-maint interests-rename' ;;
+    backup)  shift; ssh_ 'sudo unthread-maint backup' ;;
+    logs)    shift; ssh_ "sudo unthread-maint logs ${1:-50} ${2:-} ${3:-}" ;;
+    bridge-logs) shift; ssh_ "sudo unthread-maint bridge-logs ${1:-50} ${2:-} ${3:-}" ;;
+    bridge-settings) shift; ssh_ 'sudo unthread-maint bridge-settings' ;;
+    status)  shift; ssh_ 'sudo unthread-maint status' ;;
+    health)  shift; health ;;
+    help|-h|--help|"") usage ;;
+    *) echo "ut: unknown command '${1}'" >&2; usage; exit 1 ;;
+esac

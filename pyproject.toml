@@ -1,0 +1,30 @@
+[project]
+name = "unthread"
+version = "0.1.0"
+description = "Back up and locally analyze WhatsApp history from an iPhone."
+requires-python = ">=3.12"
+dependencies = [
+    # analysis pipeline (mirrors ~/Code/news)
+    "google-genai>=1.0", # Gemini: embeddings + summarization/analysis
+    "openai>=2.0", # disentangle.py only, when DISENTANGLE_MODEL is a GPT
+    "anthropic>=0.40", # ditto, for a Claude model (eval candidate)
+    "numpy>=2.0",
+    "py3langid>=0.3", # which languages the corpus is in (languages.py)
+    "scikit-learn>=1.8", # clustering
+    # web app backend
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+    "aiosqlite>=0.22",
+    "pillow>=12.3.0",
+    # multipart form parsing, for the composer's image upload. fastapi-users
+    # happens to pull it too, but paste-to-send is our own use of it.
+    "python-multipart>=0.0.20",
+    # auth: operator-only Google login (fastapi-users + cookie/DB session +
+    # Google OIDC). Mirrors ~/Code/news. sqlalchemy comes via the extra.
+    "fastapi-users[sqlalchemy]>=15.0.5",
+    "httpx-oauth>=0.17.0",
+    "pywebpush>=2.0.0",
+]
+
+# ingest.py intentionally uses only the stdlib, so it runs without `uv sync`.

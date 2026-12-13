@@ -1,0 +1,32 @@
+# Oneshot: The interests pass (expand terms → retrieve from FTS → judge).
+#
+# Runs `unthread-maint interests`, which is interests.sh under the shared
+# pipeline flock as the unthread user, reading the Gemini key from the data-dir
+# .env. Same shape and rationale as unthread-refine.service.
+#
+# Cheap enough to run hourly because verdicts CACHE per (interest, message,
+# version): A pass over messages already judged makes no API call at all, so the
+# only cost is the genuinely new messages (~125/day → ~3 judgments/day). An hour
+# with no new messages costs nothing but a few FTS queries.
+#
+# Runs as root because unthread-maint uses `sudo -u unthread` and reads the
+# 0640 data-dir .env the service user can't. It only invokes the fixed-action
+# maint allowlist: No arbitrary command.
+#
+# Triggered by unthread-interests.timer (not enabled directly).
+# Place at: /etc/systemd/system/unthread-interests.service (via install-units.sh)
+# Manual:   Systemctl start unthread-interests.service ; journalctl -u unthread-interests -f
+
+[Unit]
+Description=unthread interests pass (PAID Gemini judge)
+After=network-online.target unthread.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/unthread-maint interests
+# interests.py has its own INTEREST_BUDGET_SEC circuit breaker (900s). This is the
+# outer guard against a hung call wedging the timer.
+TimeoutStartSec=1800
+StandardOutput=journal
+StandardError=journal

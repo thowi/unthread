@@ -1,0 +1,30 @@
+# Hourly trigger for the interests pass (unthread-interests.service).
+#
+# Its own timer rather than a step inside refine.sh, for two reasons: Interests
+# want to be fresher than the 05:00 nightly (a flat going up at 09:00 is stale by
+# tomorrow), and the work is unrelated to re-threading, so coupling them would
+# make a threading failure also a missed interest. See a private design note.
+#
+# Hourly is affordable because the verdict cache makes a re-pass over unchanged
+# messages free: See the .service for the arithmetic. New and reworded interests
+# do NOT wait for this: The app judges their newest candidates on the spot
+# (server._kick_first_pass), and this fills in the rest.
+#
+# Persistent=true runs a missed trigger on next boot, so a restart doesn't leave
+# a gap. Nothing here is order-sensitive: The pass is idempotent.
+#
+# Place at: /etc/systemd/system/unthread-interests.timer (via install-units.sh)
+# Enable:   Systemctl enable --now unthread-interests.timer
+# Inspect:  Systemctl list-timers unthread-interests.timer
+
+[Unit]
+Description=Hourly unthread interests pass
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+# Off the exact hour, so it doesn't collide with every other hourly job.
+RandomizedDelaySec=420
+
+[Install]
+WantedBy=timers.target

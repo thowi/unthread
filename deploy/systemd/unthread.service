@@ -1,0 +1,64 @@
+# Systemd unit for the unthread web app backend (server.py).
+#
+# Always-on FastAPI app listening on 127.0.0.1:8770. The Apache vhost fronts
+# it with HTTPS and serves the static SPA (see deploy/apache/unthread.conf).
+# The backend serves the /api topics/threads/media/search endpoints the web UI
+# reads, plus /auth (Google login) and /api/ingest (upload) once those land.
+#
+# Place at: /etc/systemd/system/unthread.service
+# Enable:   Systemctl daemon-reload && systemctl enable --now unthread.service
+# Logs:     Journalctl -u unthread.service -f
+
+[Unit]
+Description=unthread web app backend (FastAPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=unthread
+Group=unthread
+WorkingDirectory=/opt/unthread
+
+# Non-secret runtime paths. Secrets (GEMINI_API_KEY, SESSION_SECRET, Google
+# OAuth creds, UNTHREAD_INGEST_TOKEN) come from the EnvironmentFile below so they
+# stay out of this world-readable unit and out of the git checkout.
+Environment=UNTHREAD_DB=/var/lib/unthread/unthread.db
+Environment=UNTHREAD_MEDIA_ROOT=/var/lib/unthread/media-source
+Environment=UNTHREAD_MEDIA_CACHE=/var/lib/unthread/media
+# The ONE pipeline lock every mutating run shares (ingest endpoint + maint
+# analyze/refine + nightly refine timer). Must match deploy/maint.sh's LOCKFILE
+# so a wa-web sync and a refine can't overlap. Without this the endpoint would
+# lock .../staging/pipeline.lock while maint locks .../pipeline.lock (no mutual
+# exclusion). See config.PIPELINE_LOCK.
+Environment=UNTHREAD_PIPELINE_LOCK=/var/lib/unthread/pipeline.lock
+# `-` prefix: Optional, so a missing file still lets the backend log why it
+# refuses to start: It needs GOOGLE_OAUTH_CLIENT_ID/SECRET from this .env
+# (config.check_auth_config). Paid features light up once the key is filled too.
+EnvironmentFile=-/var/lib/unthread/.env
+
+# server.py exposes `app`. Uvicorn binds 127.0.0.1:8770 (matches the Apache
+# ProxyPass). Apache reverse-proxies HTTPS in.
+#
+# --timeout-graceful-shutdown is NOT optional here. On SIGTERM uvicorn waits for
+# open connections to close, and /api/events is an SSE stream that never closes
+# on its own, so every stop hung the full TimeoutStopSec (90s) and ended in a
+# SIGKILL, i.e. a 90s outage per restart. Every deploy restarts us. 5s is plenty
+# for real requests. SSE clients reconnect by design.
+ExecStart=/opt/unthread/.venv/bin/uvicorn server:app --host 127.0.0.1 --port 8770 --timeout-graceful-shutdown 5
+
+Restart=always
+RestartSec=5
+
+StandardOutput=journal
+StandardError=journal
+
+# Sandboxing.
+ProtectSystem=full
+ProtectHome=true
+NoNewPrivileges=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/unthread
+
+[Install]
+WantedBy=multi-user.target

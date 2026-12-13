@@ -1,0 +1,17 @@
+# Exact fake values that check_private_data.py lets through. Only add patterned
+# fakes or public ids here, never a real value.
+# Fixture phones (seed_fixture.py, tests).
+41791234567
+41792345678
+41793456789
+41794567890
+41795678901
+41796789012
+41797000111
+41798887766
+999888777666
+# Fixture LIDs (test_scope.py).
+12345678901234
+98765432109876
+# WhatsApp Help Center article id (private library evaluation note).
+465883178708358

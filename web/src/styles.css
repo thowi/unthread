@@ -1,0 +1,277 @@
+/* App-wide tweaks on top of Mantine's styles. */
+
+/* ---------------------------------------------------------------------------
+   Design tokens: "Chat App v2" design project (the design port).
+
+   Surfaces live here rather than in theme.other because several are arguments to
+   color-mix(), which only resolves in CSS. The ramp, radii, shadows and type are
+   in main.tsx, where Mantine can see them.
+
+   `ground` is the app's floor and `panel` is what sits on it. Mantine collapses
+   those into one --mantine-color-body (Paper, Card and <body> all read it), so we
+   point that at `panel` and repaint <body> with `ground` below.
+   --------------------------------------------------------------------------- */
+:root {
+  --ut-ground: #f4f2ee;
+  --ut-panel: #ffffff;
+  --ut-ink: #23201d;
+  --ut-muted: rgba(35, 32, 29, 0.55);
+  --ut-faint: rgba(35, 32, 29, 0.34);
+  --ut-line: rgba(35, 32, 29, 0.085);
+  --ut-line2: rgba(35, 32, 29, 0.14);
+  --ut-tint: #faf9f7;
+  --ut-them: #ffffff;
+  --ut-chip: rgba(35, 32, 29, 0.06);
+  --ut-chip-2: rgba(35, 32, 29, 0.03);
+  --ut-chip-strong: rgba(35, 32, 29, 0.26);
+  --ut-scrim: rgba(35, 32, 29, 0.42);
+  --ut-shadow-s: 0 1px 2px rgba(35, 32, 29, 0.06);
+  --ut-shadow-m: 0 4px 16px rgba(35, 32, 29, 0.1);
+  --ut-shadow-l: 0 18px 48px rgba(35, 32, 29, 0.18);
+  /* Message type. One size for what you read and what you type, so the composer
+     is the bubble it is about to produce. Scheme-independent, so it is declared
+     once. */
+  --ut-msg-fz: 14.5px;
+  /* How wide a conversation bubble may get, as a share of the feed. What is
+     left is the indent on its far side, which is what says whose message it is.
+     A token because the phone wants a different one (see below). */
+  --ut-bubble-max: 78%;
+}
+
+/* On a phone that indent was ~80px of a 375px screen, spent on saying something
+   the bubble's side and colour already say (feedback #4). Halve it. Above ~630px
+   the rule changes nothing: The 560px cap wins there anyway. */
+@media (max-width: 899px) {
+  :root {
+    --ut-bubble-max: 89%;
+  }
+}
+
+[data-mantine-color-scheme="dark"] {
+  --ut-ground: #121110;
+  --ut-panel: #1c1a18;
+  --ut-ink: #ece8e3;
+  --ut-muted: rgba(236, 232, 227, 0.58);
+  --ut-faint: rgba(236, 232, 227, 0.36);
+  --ut-line: rgba(236, 232, 227, 0.09);
+  --ut-line2: rgba(236, 232, 227, 0.17);
+  --ut-tint: #222020;
+  --ut-them: #272422;
+  --ut-chip: rgba(236, 232, 227, 0.08);
+  --ut-chip-2: rgba(236, 232, 227, 0.035);
+  --ut-chip-strong: rgba(236, 232, 227, 0.24);
+  --ut-scrim: rgba(0, 0, 0, 0.62);
+  --ut-shadow-s: 0 1px 2px rgba(0, 0, 0, 0.34);
+  --ut-shadow-m: 0 4px 18px rgba(0, 0, 0, 0.44);
+  --ut-shadow-l: 0 20px 54px rgba(0, 0, 0, 0.6);
+}
+
+/* Derived from the accent: Never hardcode these, or a change of accent leaves
+   half the UI behind. `deep` is text on `soft`; `bubble-me` sinks the accent
+   toward the ground in dark mode, where the fill carries white text and a lift
+   costs exactly the contrast that text needs. */
+:root {
+  --ut-accent: var(--mantine-color-brand-6);
+  --ut-soft: color-mix(in srgb, var(--ut-accent) 15%, var(--ut-panel));
+  --ut-mid: color-mix(in srgb, var(--ut-accent) 40%, var(--ut-panel));
+  --ut-deep: color-mix(in srgb, var(--ut-accent) 66%, var(--ut-ink));
+  --ut-bubble-me: var(--ut-accent);
+  /* Text and icons ON an accent fill. White in both themes: the accent is dark
+     enough in either that white is the only side of it that clears AA. */
+  --ut-on-accent: #ffffff;
+  --ut-on-accent-soft: rgba(255, 255, 255, 0.17);
+}
+
+/* Darker than the accent, not lighter. This lifted it (84% accent + white)
+   until 2026-08-15, on the theory that a flat accent goes muddy on a near-black
+   ground, but the bubble's job is to carry white text, and the lift left that
+   at 3.96:1, under AA and below light mode's own 5.36:1. Sunk into the ground
+   instead it reads 5.96:1, and mine still separates from theirs by hue rather
+   than by lightness. */
+[data-mantine-color-scheme="dark"] {
+  --ut-bubble-me: color-mix(in srgb, var(--ut-accent) 92%, var(--ut-ground));
+}
+
+/* The full-screen media viewer, dark in both themes. The media is the subject,
+   and a light ground washes it out. */
+:root {
+  --ut-lightbox: rgba(0, 0, 0, 0.92);
+  --ut-lightbox-chip: rgba(0, 0, 0, 0.5);
+}
+
+/* The read-receipt blue, and the ONE colour here that is deliberately not
+   derived from the accent: its whole job is to contrast against it. WhatsApp's
+   own tick blue (#53bdeb) is picked for the ground it has to survive, my own
+   bubble, which is the accent carrying white text. On a plain panel that blue
+   is 2.1:1 against white, so the light scheme darkens it to clear 3:1. */
+:root {
+  --ut-read: #1a8fd0;
+  --ut-read-on-accent: #53bdeb;
+}
+
+[data-mantine-color-scheme="dark"] {
+  --ut-read: #53bdeb;
+}
+
+/* The keyboard cursor's colour, indirected so an INACTIVE pane can mute it in
+   ONE place (nav/Pane) instead of every list re-deciding. Two panes are on
+   screen at once and each keeps its own selection, so without this both wear a
+   full accent ring and nothing says which one j/k will move.
+   `ring` is struck on panel; `ring-soft` is for the grounds that are already the
+   accent (my own bubble, a thread card), where a full-accent ring merges in. */
+:root {
+  --ut-ring: var(--ut-accent);
+  --ut-ring-soft: var(--ut-mid);
+}
+
+/* Point Mantine's semantic colors at the tokens, so every component already in
+   the app lands on the new palette without being touched. The doubled selector
+   is deliberate: Mantine declares these under :root[data-mantine-color-scheme=…],
+   and a bare :root here would silently lose to it in both schemes. */
+:root[data-mantine-color-scheme="light"],
+:root[data-mantine-color-scheme="dark"] {
+  --mantine-color-body: var(--ut-panel);
+  --mantine-color-text: var(--ut-ink);
+  --mantine-color-dimmed: var(--ut-muted);
+  --mantine-color-placeholder: var(--ut-faint);
+  --mantine-color-anchor: var(--ut-deep);
+  --mantine-color-default: var(--ut-tint);
+  --mantine-color-default-hover: var(--ut-chip);
+  --mantine-color-default-color: var(--ut-ink);
+  --mantine-color-default-border: var(--ut-line2);
+}
+
+body {
+  background: var(--ut-ground);
+}
+
+::selection {
+  background: var(--ut-mid);
+}
+
+/* Keyframes the later stages animate with: `flash` marks the message a search hit
+   jumped to, `rise` opens menus and popovers, `pop` lands a new reaction pill. */
+@keyframes ut-flash {
+  from { background: var(--ut-mid); }
+  to { background: transparent; }
+}
+@keyframes ut-rise {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ut-pop {
+  from { transform: scale(0.82); }
+  to { transform: none; }
+}
+
+/* Nav rows used to reserve room for the sticky header and Composer with
+   scroll-margin, which only ever guessed at their heights. The j/k cursor now
+   measures them and scrolls itself (see nav/scrollRow), so nothing is declared
+   here; `[data-nav-index]` remains the hook it looks rows up by. */
+
+/* Borderless list rows (the chat list). A row that is open beside the list, or
+   that still has something open, paints its own background inline, which wins
+   over this, by design: hover is the weakest of the three and must not
+   overwrite either. The keyboard cursor is a ring, not a fill, so it doesn't
+   compete here at all. */
+.ut-row:hover {
+  background: var(--ut-chip-2);
+}
+
+/* Card action buttons (archive/snooze, top-right of list cards): Pointer-driven
+   UIs reveal them on hover or keyboard focus (the j/k cursor sets data-focused);
+   touch UIs hide them entirely and use swipe gestures instead. */
+.ut-card-actions {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.ut-card:hover .ut-card-actions,
+.ut-card:focus-within .ut-card-actions,
+.ut-card[data-focused] .ut-card-actions {
+  opacity: 1;
+}
+/* Every list now keeps a row selected, so the pane that ISN'T driving the
+   keyboard has one too, and its ring is blanked (nav/Pane). Take the actions
+   with it, or the resting column shows a floating rail with nothing under it.
+   Hover and real DOM focus still work there. */
+[data-resting] .ut-card[data-focused]:not(:hover):not(:focus-within) .ut-card-actions {
+  opacity: 0;
+}
+@media (pointer: coarse) {
+  .ut-card-actions {
+    display: none;
+  }
+}
+/* The same idea for a conversation bubble, which has no card around it: The
+   reply/react/save buttons sit outside the bubble and appear on hover or under
+   the keyboard cursor. Hidden on touch, where they'd be permanently visible
+   clutter that a tap can only trigger by accident. */
+.ut-bubble-actions {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+[data-nav-index]:hover > * > .ut-bubble-actions,
+[data-nav-index]:focus-within > * > .ut-bubble-actions {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .ut-bubble-actions {
+    display: none;
+  }
+}
+
+/* Cards whose actions have no swipe equivalent (Interests: Edit, delete) keep
+   them on screen, or a phone has no way to reach them at all. */
+.ut-card-actions--always {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .ut-card-actions--always {
+    display: flex;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Touch. Two iOS behaviours that make sense for a document and not for an app.
+   --------------------------------------------------------------------------- */
+@media (pointer: coarse) {
+  /* iOS zooms the whole page when you focus a field whose text is under 16px,
+     and does not zoom back out when you leave it. The header, the composer and
+     the send button are off screen for the rest of the session. So put every
+     field at 16px on a touch screen.
+     The message size goes up with it, which keeps the composer the bubble it is
+     about to produce (see --ut-msg-fz). Mantine writes `styles={{ input }}` as
+     an INLINE style, which no rule here can outrank, so for the composer the
+     token is the only lever that reaches it. */
+  :root {
+    --ut-msg-fz: 16px;
+  }
+
+  /* `:root` only to outrank Mantine, which sets the size on a class
+     (.mantine-Input-input) and would win over a bare element selector. `max`
+     rather than a flat 16px so a field that WANTS to be bigger still can. */
+  :root input,
+  :root select,
+  :root textarea {
+    font-size: max(16px, 1em);
+  }
+
+  /* A long press should open our action sheet (lib/useLongPress). Often enough
+     iOS starts a text selection under it instead and leaves half the screen
+     highlighted. Nothing outside a field is worth selecting here: a message is
+     copied with the copy button, or with `c` on a keyboard. Touch only, because
+     a mouse never has the problem and dragging over part of a message to copy
+     it is worth keeping. */
+  body {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}

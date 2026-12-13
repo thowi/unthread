@@ -1,0 +1,50 @@
+# Block secrets and private data (phone numbers, WhatsApp ids). Same checks as
+# .githooks/pre-commit, for commits made without the hook.
+name: Leak check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  leak-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        env:
+          # From gitleaks_8.30.1_checksums.txt of the v8.30.1 release.
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          VERSION: 8.30.1
+        run: |
+          tarball="gitleaks_${VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${tarball}"
+          echo "${SHA256}  ${tarball}" | sha256sum -c -
+          tar -xzf "$tarball" gitleaks
+          sudo mv gitleaks /usr/local/bin/
+
+      - name: Scan all history for secrets
+        run: gitleaks git --redact --no-banner .
+
+      - name: Scan added lines for private data
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A new branch has an all-zero BEFORE. A force push can leave it
+          # unreachable. Both fall back to the last commit.
+          if [ -n "$BASE" ]; then
+            range="$BASE...$HEAD"
+          elif git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            range="$BEFORE..$HEAD"
+          else
+            range="$HEAD~1..$HEAD"
+          fi
+          python3 check_private_data.py "$range"

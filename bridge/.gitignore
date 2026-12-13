@@ -1,0 +1,12 @@
+# Compiled daemon binary
+/unthread-bridge
+
+# Linked-device session keys + runtime state (contain account secrets)
+*.tripped
+unthread-bridge-session.db*
+
+# Local env
+bridge.env
+
+# Cross-compiled artifact shipped by deploy.sh
+/unthread-bridge.linux-amd64

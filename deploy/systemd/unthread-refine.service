@@ -1,0 +1,28 @@
+# Oneshot: The nightly change-gated PAID refine pass.
+#
+# Runs `unthread-maint refine-if-changed`, which is a no-op unless an in-scope
+# chat gained messages since the last refine (refine.sh --if-changed). refine runs
+# as the unthread user under the shared pipeline flock (so it can't overlap a
+# wa-web sync / phone commit: They all share /var/lib/unthread/pipeline.lock)
+# and reads the Gemini key from the data-dir .env. See deploy/maint.sh.
+#
+# Runs as root because unthread-maint uses `sudo -u unthread` and reads the
+# 0640 data-dir .env the service user can't. It only invokes the fixed-action
+# maint allowlist: No arbitrary command.
+#
+# Triggered by unthread-refine.timer (not enabled directly).
+# Place at: /etc/systemd/system/unthread-refine.service (via install-units.sh)
+# Manual:   Systemctl start unthread-refine.service ; journalctl -u unthread-refine -f
+
+[Unit]
+Description=unthread nightly change-gated refine (PAID Gemini pipeline)
+After=network-online.target unthread.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/unthread-maint refine-if-changed
+# refine is a few minutes at most. Guard against a hung Gemini call wedging it.
+TimeoutStartSec=1800
+StandardOutput=journal
+StandardError=journal

@@ -1,0 +1,32 @@
+# Sudoers drop-in: Let the deploy/maintenance admin run the unthread helper
+# scripts as root without a password. Install to
+# /etc/sudoers.d/unthread-maint, mode 0440.
+#
+# Grants NOPASSWD only for two root-owned helpers, NOT general root:
+#   /usr/local/sbin/unthread-maint   fixed-action ops: Status / restart /
+#                                      logs / backup / analyze / refine /
+#                                      refine-if-changed /
+#                                      interests{,-dry,-seed,-reexpand,-terms},
+#                                      plus READ-ONLY data
+#                                      debugging: Sql (stdin query, DB opened
+#                                      read-only, ATTACH blocked) / thread <id> /
+#                                      feedback. The one verb that writes the DB
+#                                      is feedback-done <id>, a canned DELETE of
+#                                      one row of my own app notes. Nothing here
+#                                      reaches other files. See the SECURITY
+#                                      MODEL note in deploy/maint.sh.
+#   /usr/local/sbin/unthread-deploy  routine code deploy: Pull + uv sync (as
+#                                      the unthread user) + import smoke +
+#                                      restart. The build runs AS unthread
+#                                      (not root). The only root action is
+#                                      restarting a fixed unit.
+#
+# Caveat: Unthread-deploy ships+runs new code, so whoever holds this rule
+# (plus push access to the repo) can run code as the `unthread` service
+# account and restart it. That's service-account power, not root. Structural
+# changes (systemd units, these helpers, sudoers) still require su: See
+# deploy/install-units.sh.
+#
+# provision.sh renders {{MAINT_USER}} when you pass MAINT_USER=<login>.
+# Validate after install:  Visudo -cf /etc/sudoers.d/unthread-maint
+{{MAINT_USER}} ALL=(root) NOPASSWD: /usr/local/sbin/unthread-maint, /usr/local/sbin/unthread-deploy

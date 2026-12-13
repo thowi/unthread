@@ -1,0 +1,4 @@
+# Fingerprints of gitleaks findings that are not secrets.
+# A fake message key ID in a test (generic-api-key), in old history only.
+# The line itself now carries an inline gitleaks:allow.
+e04de24448be18d24d68b7fe047c9d0b72309bbc:test_reply_threads.py:generic-api-key:85

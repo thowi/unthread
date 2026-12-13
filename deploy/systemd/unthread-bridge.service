@@ -1,0 +1,78 @@
+# Systemd unit for the unthread protocol-client bridge (unthread-bridge): The
+# whatsmeow capture sidecar, run TOGETHER WITH the web app: Same service account,
+# same code dir, same .env, same deploy. It's a headless WhatsApp companion that
+# captures messages and POSTs them to the app's own /api/ingest/wa-web endpoint
+# so history is archived without an always-on browser tab.
+# Capture-first: The send and read-state write-back paths
+# are each gated OFF by default (UNTHREAD_BRIDGE_ALLOW_SEND / UNTHREAD_BRIDGE_ALLOW_READ).
+#
+# WHY A SIBLING SERVICE (not embedded in the FastAPI process): The ban tripwire
+# relies on systemd: On enforcement it exits 42 and RestartPreventExitStatus stops
+# the unit for good. A subprocess-of-the-app can't get that guarantee, and would
+# couple the two crash domains. So: Two units, one app.
+#
+# SHARED TOKEN: It reads UNTHREAD_INGEST_TOKEN straight from the app's EnvironmentFile,
+# so there is no second secret to manage.
+#
+# LINKING (one-time, high-risk: Links a device to the primary account):
+#   With UNTHREAD_BRIDGE_WEB_ADDR set (below), a daemon with no session serves the live QR
+#   pairing status, which the app's /pair page renders (backend relays it at
+#   /api/pair/status). So: Start this service, open https://<app-host>/pair (menu ->
+#   "Link WhatsApp device"), and scan. Linking is the one deliberate, hard-to-reverse step.
+#
+# Install:  Sudo bash /opt/unthread/deploy/install-units.sh   (installs this unit)
+# Enable:   Systemctl enable --now unthread-bridge
+# Logs:     Journalctl -u unthread-bridge -f
+
+[Unit]
+Description=unthread WhatsApp protocol-client bridge (whatsmeow capture sidecar)
+After=network-online.target unthread.service
+Wants=network-online.target
+# Co-managed with the app, but independently restartable: A web-app restart must
+# not bounce a healthy capture session, so this is NOT PartOf=unthread.service.
+# Both are enabled at boot. Unthread-deploy restarts each as needed.
+
+[Service]
+Type=simple
+# Same service account and env file as the web app: That's what "run together"
+# buys us: The bridge reads UNTHREAD_INGEST_TOKEN from the app's .env, no second
+# secret. (Tradeoff: No privilege isolation from the app account, acceptable for a
+# single-operator, capture-only, tripwire-guarded archive.)
+User=unthread
+Group=unthread
+EnvironmentFile=/var/lib/unthread/.env
+
+# Talk to the local backend directly (skip Apache/TLS): POST to the same
+# /api/ingest/wa-web endpoint. config.go reads UNTHREAD_BRIDGE_BASE_URL, and
+# UNTHREAD_INGEST_TOKEN (from the .env above) as the token.
+Environment=UNTHREAD_BRIDGE_BASE_URL=http://127.0.0.1:8770
+# The linked-device session DB + tripwire marker live here (service-user-owned).
+Environment=UNTHREAD_BRIDGE_DATA_DIR=/var/lib/unthread/bridge
+# Serve the live QR pairing status on localhost. The app's /pair page renders it
+# (backend relays at /api/pair/status: Click-to-link a device, no SSH). While
+# unpaired the daemon serves this and, if the QR window lapses unscanned, exits non-zero
+# and systemd re-serves a fresh one. Once linked it captures and never shows a QR.
+Environment=UNTHREAD_BRIDGE_WEB_ADDR=127.0.0.1:8088
+
+ExecStart=/opt/unthread/bin/unthread-bridge
+
+# Restart on ordinary crashes / network drops and to re-serve a fresh pairing QR,
+# but NOT when the ban tripwire fires: It exits 42, and a ban must halt the service,
+# not reloop into WhatsApp. (The bridge also writes a marker that makes a manual
+# restart refuse too.)
+Restart=on-failure
+RestartSec=15
+RestartPreventExitStatus=42
+
+# Hardening: This daemon needs the network, its own state dir, and to read the .env.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/unthread/bridge
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

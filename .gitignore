@@ -1,0 +1,57 @@
+# Extracted WhatsApp data / backups: Never commit personal data
+*.sqlite
+*.sqlite-*
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.html
+*.json
+*.txt
+output/
+backups/
+media/
+result/
+AppDomainGroup-*/
+
+# Web app: re-include config files the broad *.json/*.html rules above would
+# otherwise swallow; ignore build artifacts + deps.
+!web/package.json
+!web/package-lock.json
+!web/tsconfig.json
+!web/index.html
+web/node_modules/
+web/dist/
+
+# Secrets
+.env
+.env.*
+# Real contact names that check_private_data.py blocks. Local only.
+.private-names
+# Real hand-judged days for eval_checks.py. Format: eval_pins.example.py.
+eval_pins.py
+# VAPID keypair for Web Push (push.py), minted on first use beside the DB.
+vapid.json
+
+# macOS
+.DS_Store
+
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+web/*.tsbuildinfo
+
+# Local DB backup snapshots
+*.db.bak-*
+
+# Local experiment scripts and lab DBs (see docs/query-performance.md).
+scratchpad/
+
+# Generated fixture (seed_fixture.py). The generator is the checked-in artifact,
+# not its output.
+fixture-media/
+eval-cache.json
+# Real message text, pulled from the archive by eval_checks.py --build. The
+# checks and the days they pin are the checked-in artifact; the text is not.
+eval/
