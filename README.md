@@ -1,10 +1,15 @@
-# unthread
+# Unthread
 
-A private app that works with WhatsApp, over my own conversations: The **live
-feed** of every chat, on top of the **full archive** behind it: Threaded,
-searchable, triageable.
+Inbox zero for your group chats. Split busy WhatsApp chats into threads,
+summarize them, and archive, snooze and search them like email.
 
-The project is not affiliated with, endorsed by or sponsored by WhatsApp or Meta.
+Connects to your own account as a linked device, through the unofficial
+[whatsmeow](https://github.com/tulir/whatsmeow) library. Self-hosted, single
+user.
+
+Not affiliated with, or endorsed by WhatsApp or Meta. Unofficial clients can
+break the WhatsApp terms, and WhatsApp may disable an account that uses one.
+Use at your own risk.
 
 Two sources feed one database, deduped onto the same rows so a chat reads as one
 continuous history (see [`db/schema.sql`](db/schema.sql)):
@@ -17,60 +22,10 @@ continuous history (see [`db/schema.sql`](db/schema.sql)):
 - **the iPhone backup (retired)**: A one-time bootstrap of the history from
   before the bridge went live. It no longer runs and never will again, so the
   bridge is the only source: Anything it fails to hand to the server is lost
-  for good. The flow below is kept for reference only.
+  for good.
 
 So the app is used live, not just read back. The pipeline below (threading,
 clustering, summaries) is the layer on top of that feed, not the point of it.
-
-## Backup flow (one command, over WiFi)
-
-[`backup_and_extract.sh`](backup_and_extract.sh) does the whole thing: No
-Finder, nothing plugged in:
-
-1. Backs up the iPhone **over WiFi** via `idevicebackup2 -n` (incremental after
-   the first run) into `~/Backup/iPhone/<UDID>`.
-2. Runs [`whatsapp-chat-exporter`](https://github.com/KnugiHK/WhatsApp-Chat-Exporter)
-   to extract WhatsApp into `~/My Drive/Backup/WhatsApp` as **per-chat JSON**
-   (in `result/`) plus media: JSON is the canonical format for analysis
-   (see the plan).
-
-```sh
-brew install libimobiledevice          # one-time
-./backup_and_extract.sh                 # back up + extract now
-```
-
-It pops a **"Back up now?"** prompt on the Mac **first**: That's your cue to
-**unlock the phone and keep it awake**, and only then checks the phone is
-reachable and starts. (The phone is asleep most of the time, so prompting first
-is what gives you the chance to wake it, probing first would just find it asleep
-and give up.) WiFi backup aborts (`mobilebackup2 -4`) if the screen locks
-mid-transfer. Use `-y` to skip the prompt for non-interactive runs.
-
-The backup is **incremental**: `idevicebackup2` keeps a single Apple-format
-backup in `~/Backup/iPhone/<UDID>` and updates it in place (like Finder), so
-there's only ever one copy: No growing pile of dated backups to prune.
-
-Paths are flags (`-b` backup dir, `-o` output dir, `-u` UDID). Run `-h` for all.
-
-### No schedule
-
-The launchd agent that fired it through the day was retired 2026-08-23. As of
-2026-11-18 the backup is dead for good: It was the bootstrap before the bridge
-worked, and it will not run again. Nothing fills a gap the bridge leaves.
-
-## Requirements
-
-- WiFi sync enabled in Finder ("Show this iPhone when on Wi-Fi") and the Mac
-  already trusted by the phone (one-time).
-- The phone **unlocked and kept awake** during the backup (charger helps),
-  otherwise the WiFi transfer aborts partway.
-- `libimobiledevice` (Homebrew) and `uv`/`uvx`.
-
-## Goal
-
-Seamless backup + extraction (done: See above), a live feed alongside it (done,
-the bridge), and on top of both: Thread the messages, cluster them into topics,
-and browse/search/triage them in a web app.
 
 ## Analysis pipeline
 
