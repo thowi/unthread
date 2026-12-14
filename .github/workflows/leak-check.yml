@@ -39,12 +39,15 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           # A new branch has an all-zero BEFORE. A force push can leave it
-          # unreachable. Both fall back to the last commit.
+          # unreachable. Both fall back to the last commit. A root commit
+          # has no parent, so it diffs against the empty tree.
           if [ -n "$BASE" ]; then
             range="$BASE...$HEAD"
           elif git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
             range="$BEFORE..$HEAD"
-          else
+          elif git cat-file -e "${HEAD}~1" 2>/dev/null; then
             range="$HEAD~1..$HEAD"
+          else
+            range="$(git hash-object -t tree /dev/null)..$HEAD"
           fi
           python3 check_private_data.py "$range"
