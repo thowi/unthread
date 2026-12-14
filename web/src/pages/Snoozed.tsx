@@ -183,7 +183,7 @@ function UnsnoozeButton({ label, onUnsnooze }: { label: string; onUnsnooze: () =
     <Tooltip label={label} openDelay={400}>
       <ActionIcon
         variant="subtle"
-        color="teal"
+        color="brand"
         aria-label={label}
         style={{ position: "absolute", top: 6, right: 6, zIndex: 1 }}
         onClick={(e) => {

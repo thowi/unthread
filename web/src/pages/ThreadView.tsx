@@ -326,7 +326,7 @@ export default function ThreadViewPage() {
           // Filled rather than a tinted glyph: `default` gives every other
           // button the same frame, so the on-state has to be the whole button.
           variant={muted ? "filled" : "default"}
-          color="teal"
+          color="brand"
           aria-label={muted ? "Unmute thread" : "Mute thread"}
           onClick={onMutePage}
         >

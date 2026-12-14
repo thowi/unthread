@@ -52,7 +52,7 @@ export function showUndoable(message: string, undo: UndoRun): void {
     message: (
       <Group justify="space-between" wrap="nowrap" gap="sm">
         <Text size="sm">{message}</Text>
-        <Button size="compact-xs" variant="white" color="teal" onClick={run}>
+        <Button size="compact-xs" variant="white" color="brand" onClick={run}>
           Undo
         </Button>
       </Group>

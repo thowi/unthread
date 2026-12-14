@@ -70,8 +70,8 @@ export function MessageCard({
         overflow: hasReactions ? "visible" : undefined,
         marginBottom: hasReactions ? REACTION_OVERHANG : undefined,
         // My own messages get a WhatsApp-style tint so they stand out when
-        // scanning a conversation (teal-light adapts to the color scheme).
-        background: m.from_me ? "var(--mantine-color-teal-light)" : undefined,
+        // scanning a conversation (brand-light adapts to the color scheme).
+        background: m.from_me ? "var(--mantine-color-brand-light)" : undefined,
         // A status update is set apart with a dashed accent on the left edge.
         borderLeft: m.is_status ? "3px dashed var(--mantine-color-grape-4)" : undefined,
       }}

@@ -335,7 +335,7 @@ function HitCardView({
           <Tooltip label="Relevant">
             <ActionIcon
               variant={c.relevant === true ? "filled" : "subtle"}
-              color="teal"
+              color="brand"
               onClick={act(up)}
               aria-label="Mark relevant"
             >

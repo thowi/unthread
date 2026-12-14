@@ -32,7 +32,7 @@ export default function PairPage() {
         ) : data.paired ? (
           <Stack align="center" gap="xs">
             <Text fz={40}>✅</Text>
-            <Title order={4} c="teal">Linked</Title>
+            <Title order={4} c="brand">Linked</Title>
             <Text size="sm" c="dimmed" ta="center">
               {data.paired_as ? `Paired as ${data.paired_as}. ` : "Device linked. "}
               You can close this page.

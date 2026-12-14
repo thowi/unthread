@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Anchor, Button, Center, CloseButton, Group, Modal, Stack, Text, Textarea,
-  TextInput, SegmentedControl, Menu, ActionIcon, ThemeIcon, Title,
+  TextInput, SegmentedControl, Menu, ActionIcon, ThemeIcon, Title, ColorSwatch,
   useMantineColorScheme, useComputedColorScheme,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import {
   IconSearch, IconKeyboard, IconMenu2, IconSun, IconMoon, IconDeviceMobile,
-  IconBell, IconBellOff, IconBellRinging, IconBulb, IconMessageCircle,
+  IconBell, IconBellOff, IconBellRinging, IconBulb, IconMessageCircle, IconCheck,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -21,6 +21,7 @@ import { searchHref } from "./lib/search";
 import { TOOLBAR_BTN } from "./components/toolbarButton";
 import ChatResultsPage from "./pages/ChatResults";
 import { setFaviconBadge } from "./lib/favicon";
+import { ACCENTS, type Accent, setAccent, useAccent } from "./lib/accent";
 import { useLiveEvents } from "./lib/useLiveEvents";
 import { CreditsNotice } from "./components/CreditsNotice";
 import { HeldSends } from "./components/HeldSends";
@@ -183,6 +184,7 @@ function Shell() {
   const { searchRef, pane, setPane, setSplit, setListPath } = useKeyNav();
   const { setColorScheme } = useMantineColorScheme();
   const isDark = useComputedColorScheme("light") === "dark";
+  const accent = useAccent();
   // Read the match on the FIRST render, not in an effect: The shell picks its
   // whole layout from this, and deferring it mounts the mobile column and then
   // throws it away: Remounting every list on a desktop load.
@@ -418,6 +420,24 @@ function Shell() {
             >
               {isDark ? "Light mode" : "Dark mode"}
             </Menu.Item>
+            <Group gap="xs" px="sm" py={6} role="radiogroup" aria-label="Accent color">
+              {(Object.keys(ACCENTS) as Accent[]).map((a) => (
+                <ColorSwatch
+                  key={a}
+                  component="button"
+                  color={ACCENTS[a].ramp[isDark ? 5 : 6]}
+                  size={22}
+                  role="radio"
+                  aria-checked={a === accent}
+                  aria-label={ACCENTS[a].label}
+                  title={ACCENTS[a].label}
+                  onClick={() => setAccent(a)}
+                  style={{ color: "#fff", cursor: "pointer" }}
+                >
+                  {a === accent && <IconCheck size={14} />}
+                </ColorSwatch>
+              ))}
+            </Group>
             {/* The /pair page (an SPA route behind this same login) renders the
                 bridge's live QR device-linking flow. A rare admin action,
                 (re)link the headless capture device; it shows a "not in pairing

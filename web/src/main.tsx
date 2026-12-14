@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { MantineProvider, createTheme } from "@mantine/core";
+import { MantineProvider, createTheme, type MantineThemeOverride } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router-dom";
@@ -12,6 +12,7 @@ import "@mantine/notifications/styles.css";
 import "./styles.css";
 
 import App from "./App";
+import { ACCENTS, useAccent } from "./lib/accent";
 import { VIEW_PATHS } from "./nav/views";
 import InterestDetailPage from "./pages/InterestDetail";
 import ConversationPage from "./pages/Conversation";
@@ -22,15 +23,8 @@ import PairPage from "./pages/Pair";
 // Design tokens from the "Chat App v2" design project (the design port).
 // Surfaces live in styles.css as CSS variables, because several of them are fed
 // to color-mix() and Mantine's theme object can't express that. What belongs
-// here is what Mantine itself resolves: The brand ramp, radii, shadows, type.
-//
-// The ramp is hsl(161, S%, L%) walked from light to dark, anchored so shade 6 is
-// exactly the design's accent #15795a. Dark mode fills from shade 5: Shade 8 on
-// a #121110 ground is a hole, not a button.
-const BRAND = [
-  "#edf8f4", "#d3eee5", "#ade1d0", "#7dd4b8", "#49caa1",
-  "#26ab81", "#15795a", "#11694d", "#0d5941", "#0a4834",
-] as const;
+// here is what Mantine itself resolves: Radii, shadows, type. The brand ramps
+// live in lib/accent.
 
 // Mantine reaches past the semantic variables and into these two ramps for
 // surfaces, borders and hovers (Input's background is dark-6, its border dark-4),
@@ -47,8 +41,8 @@ const GRAY = [
   "#b4b3b2", "#868483", "#605e5c", "#403e3c", "#23201d",
 ] as const;
 
-const theme = createTheme({
-  colors: { brand: [...BRAND], dark: [...DARK], gray: [...GRAY] },
+const base = createTheme({
+  colors: { dark: [...DARK], gray: [...GRAY] },
   primaryColor: "brand",
   primaryShade: { light: 6, dark: 5 },
   fontFamily: '"Plus Jakarta Sans Variable", system-ui, sans-serif',
@@ -115,9 +109,19 @@ const router = createBrowserRouter([
   },
 ]);
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <MantineProvider theme={theme} defaultColorScheme="auto">
+// One theme per accent, built once, so switching swaps a stable object. Dark
+// mode fills from shade 5: Shade 8 on a #121110 ground is a hole, not a button.
+const THEMES: Record<string, MantineThemeOverride> = Object.fromEntries(
+  Object.entries(ACCENTS).map(([name, { ramp }]) => [
+    name,
+    { ...base, colors: { ...base.colors, brand: [...ramp] } },
+  ]),
+);
+
+function Root() {
+  const accent = useAccent();
+  return (
+    <MantineProvider theme={THEMES[accent]} defaultColorScheme="auto">
       {/* Bottom RIGHT, not centre: An undo toast lives for six seconds, and in
           the centre it sits straight on the newest messages you are still
           reading. The corner is out of the reading column in both panes. */}
@@ -126,5 +130,11 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <RouterProvider router={router} />
       </QueryClientProvider>
     </MantineProvider>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <Root />
   </React.StrictMode>,
 );

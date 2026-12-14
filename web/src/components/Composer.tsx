@@ -441,10 +441,10 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
           wrap="nowrap"
           mb={6}
           pl="xs"
-          style={{ borderLeft: "3px solid var(--mantine-color-teal-5)" }}
+          style={{ borderLeft: "3px solid var(--mantine-color-brand-5)" }}
         >
           <div style={{ minWidth: 0 }}>
-            <Text size="xs" c="teal" fw={600}>
+            <Text size="xs" c="brand" fw={600}>
               Replying to {replyTo.from_me ? "yourself" : T.name(replyTo.sender) || "message"}
             </Text>
             <Text size="xs" c="dimmed" lineClamp={1}>
@@ -669,7 +669,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer
         >
           <ActionIcon
             variant="filled"
-            color="teal"
+            color="brand"
             size="lg"
             aria-label={editing ? "Save edit" : "Send"}
             disabled={!canSend}
