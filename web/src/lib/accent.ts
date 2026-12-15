@@ -11,6 +11,20 @@ export const ACCENTS = {
       "#1f9bb8", "#0e6f8a", "#0c6178", "#0a5266", "#084353",
     ],
   },
+  spruce: {
+    label: "Spruce",
+    ramp: [
+      "#f2f7f6", "#deebe9", "#c1d9d5", "#a0c5bf", "#7cafa6",
+      "#5b9b90", "#33675f", "#2d5b54", "#264d47", "#20403b",
+    ],
+  },
+  darkblue: {
+    label: "Dark blue",
+    ramp: [
+      "#f3f6fd", "#e2e8f9", "#c8d3f3", "#abbbed", "#8ca1e6",
+      "#6f8ae0", "#203c8c", "#1c357b", "#182d69", "#142557",
+    ],
+  },
   violet: {
     label: "Violet",
     ramp: [
