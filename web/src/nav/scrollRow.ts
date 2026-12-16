@@ -2,6 +2,10 @@
 // the chat list's filter chips. scrollIntoView knows nothing about it and parks
 // a row underneath, so the j/k cursor scrolls itself: Mark the chrome with
 // data-nav-inset="top"/"bottom" and the row lands in the strip between.
+//
+// A section heading is no row, so the cursor never stops on it: Mark it with
+// data-nav-heading, the index of the row below it, and it scrolls in with that
+// row.
 
 const PAD = 12;
 
@@ -30,9 +34,11 @@ export function scrollRowIntoView(el: HTMLElement, scroller: HTMLElement | null)
   const top = (view?.top ?? 0) + inset(root, "top") + PAD;
   const bottom = (view?.bottom ?? window.innerHeight) - inset(root, "bottom") - PAD;
   const r = el.getBoundingClientRect();
+  const heading = root.querySelector(`[data-nav-heading="${el.dataset.navIndex}"]`);
+  const rTop = heading?.getBoundingClientRect().top ?? r.top;
 
   let by = r.bottom > bottom ? r.bottom - bottom : 0;
-  if (r.top - by < top) by = r.top - top;
+  if (rTop - by < top) by = rTop - top;
   if (Math.round(by) === 0) return;
   (scroller ?? window).scrollBy({ top: by });
 }

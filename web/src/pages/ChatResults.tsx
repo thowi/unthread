@@ -8,6 +8,7 @@ import { useSearchQuery, hitHref, useSearch } from "../lib/search";
 import { useListNav } from "../nav/useListNav";
 import { useOpenChatId } from "../nav/openChat";
 import { Avatar } from "../components/Avatar";
+import { SectionHead } from "../components/SectionHead";
 import { Snippet } from "../components/Snippet";
 import { shortAge, absDateTime } from "../lib/dates";
 
@@ -165,8 +166,9 @@ export default function ChatResultsPage() {
             <Fragment key={r.chat_id}>
               {r.kind !== results[i - 1]?.kind && (
                 <SectionHead
-                  kind={r.kind}
+                  label={HEADINGS[r.kind]}
                   n={results.filter((x) => x.kind === r.kind).length}
+                  row={i}
                 />
               )}
               <ResultRow
@@ -181,17 +183,6 @@ export default function ChatResultsPage() {
         </Stack>
       )}
     </Stack>
-  );
-}
-
-function SectionHead({ kind, n }: { kind: Kind; n: number }) {
-  return (
-    <Group gap={6} align="baseline" mt={10} mb={2} px={12}>
-      <Text fz={11} fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: "0.06em" }}>
-        {HEADINGS[kind]}
-      </Text>
-      <Text fz={11} c="dimmed">{n}</Text>
-    </Group>
   );
 }
 

@@ -131,6 +131,9 @@ export interface ChatCard {
   // a chat hides what you marked done while anything is still open, so a row
   // dated off the raw newest advertises a message the drill-down then refuses.
   last_ts: number | null;
+  // What the chat list sorts by: last_ts, or when the chat woke from a snooze if
+  // that is later. Only /api/chats fills it.
+  sort_ts: number | null;
   threaded: boolean; // in-scope: Drills into threads. else → raw messages view.
   archived: boolean; // chat-level archived (un-threaded chats)
   snoozed: boolean;  // chat-level snoozed (un-threaded chats) → in the Snoozed view

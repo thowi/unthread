@@ -17,7 +17,7 @@ function absDate(d: Date, withYear: boolean): string {
   });
 }
 
-const dayStart = (d: Date) =>
+export const dayStart = (d: Date) =>
   new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
 /** Full absolute timestamp: For `title` tooltips on a relative label. */
@@ -89,6 +89,19 @@ export function dayLabel(ts: number, now: number = Date.now()): string {
   if (days === 1) return "Yesterday";
   if (days < 7) return d.toLocaleDateString(undefined, { weekday: "long" });
   return absDate(d, d.getFullYear() !== new Date(now).getFullYear());
+}
+
+export type DayGroup = "Today" | "Last 7 days" | "Earlier";
+
+/** The section a list row dated `ts` belongs to, in local calendar days. */
+export function dayGroup(ts: number | null, now: number = Date.now()): DayGroup {
+  if (!ts) return "Earlier";
+  const d = new Date(now);
+  if (ts * 1000 >= dayStart(d)) return "Today";
+  // Counted in dates, not in 24 h steps: A day with a clock change is
+  // an hour longer or shorter.
+  const weekAgo = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 7);
+  return ts * 1000 >= weekAgo.getTime() ? "Last 7 days" : "Earlier";
 }
 
 /** A thread's active span as relative labels. Multi-day spans keep both ends. */

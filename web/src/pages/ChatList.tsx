@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import {
   Text, Group, Stack, Loader, Center, Title, UnstyledButton,
 } from "@mantine/core";
@@ -19,11 +19,12 @@ import { SwipeActions, doneSwipe, snoozeSwipe } from "../nav/SwipeActions";
 import { Avatar } from "../components/Avatar";
 import { CountPill } from "../components/CountPill";
 import { CardActions } from "../components/CardActions";
+import { SectionHead } from "../components/SectionHead";
 import { useSnooze } from "../lib/useSnooze";
 import { usePin } from "../lib/usePin";
 import { showUndoable } from "../lib/undo";
-import { shortAge, absDateTime } from "../lib/dates";
-import { useNow } from "../lib/useNow";
+import { absDateTime, dayGroup, shortAge, type DayGroup } from "../lib/dates";
+import { useNow, useToday } from "../lib/useNow";
 import {
   usePersistedBool, useArchivedView, useDraftChats,
 } from "../lib/usePersisted";
@@ -67,6 +68,13 @@ function listed(
   return filter === "Open" || c.n_unread > 0;
 }
 
+// The sections, in list order. A pinned chat has its own, whatever its age.
+type Section = "Pinned" | DayGroup;
+const SECTIONS: Section[] = ["Pinned", "Today", "Last 7 days", "Earlier"];
+
+const sectionOf = (c: ChatCard, today: number): Section =>
+  c.pinned ? "Pinned" : dayGroup(c.sort_ts, today);
+
 export default function ChatListPage() {
   const [newOnly, setNewOnly] = usePersistedBool("chats:unread", false);
   const [showArchived, setShowArchived] = useArchivedView();
@@ -92,11 +100,15 @@ export default function ChatListPage() {
   };
 
   const drafts = useDraftChats();
+  // Above `all`: React Compiler caches none of the lists below if a hook sits
+  // between it and its first `.filter`.
+  const today = useToday();
   const all = data?.chats ?? [];
-  // The server sorts pinned chats first too. Sorting here as well puts a chat
-  // you just pinned on top before the refetch lands (sort is stable).
-  const chats = all.filter((c) => listed(c, filter, drafts))
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  // The server sorts pinned chats first too. Grouping here as well puts a
+  // newly pinned chat on top before the refetch lands.
+  const shown = all.filter((c) => listed(c, filter, drafts));
+  const chats = SECTIONS.flatMap(
+    (s) => shown.filter((c) => sectionOf(c, today) === s));
   const counts = {
     Open: all.filter((c) => listed(c, "Open", drafts)).length,
     All: all.filter((c) => listed(c, "All", drafts)).length,
@@ -250,24 +262,31 @@ export default function ChatListPage() {
         <Text c="dimmed" ta="center" py={48} size="sm">{NOTHING[filter]}</Text>
       ) : (
         <Stack gap={2}>
-          {chats.map((c, i) => (
-            <SwipeActions
-              key={c.chat_id}
-              enabled={touch}
-              right={doneSwipe(() => onArchive(c))}
-              left={snoozeSwipe(() => onSnooze(c))}
-            >
-              <ChatRow
-                c={c}
-                focused={i === focusedIndex}
-                selected={c.chat_id === openChatId}
-                onArchive={() => onArchive(c)}
-                onSnooze={() => onSnooze(c)}
-                onPin={() => onPin(c)}
-                {...navProps(i)}
-              />
-            </SwipeActions>
-          ))}
+          {chats.map((c, i) => {
+            const section = sectionOf(c, today);
+            return (
+              <Fragment key={c.chat_id}>
+                {(i === 0 || sectionOf(chats[i - 1], today) !== section) && (
+                  <SectionHead label={section} row={i} />
+                )}
+                <SwipeActions
+                  enabled={touch}
+                  right={doneSwipe(() => onArchive(c))}
+                  left={snoozeSwipe(() => onSnooze(c))}
+                >
+                  <ChatRow
+                    c={c}
+                    focused={i === focusedIndex}
+                    selected={c.chat_id === openChatId}
+                    onArchive={() => onArchive(c)}
+                    onSnooze={() => onSnooze(c)}
+                    onPin={() => onPin(c)}
+                    {...navProps(i)}
+                  />
+                </SwipeActions>
+              </Fragment>
+            );
+          })}
         </Stack>
       )}
     </Stack>

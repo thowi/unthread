@@ -166,6 +166,19 @@ class ChatRowPreviewTest(unittest.TestCase):
         self.assertEqual(row["last_ts"], DONE_TS)
         self.assertEqual(row["preview"], "already done")
 
+    def test_a_woken_chat_sorts_by_its_wake_time(self):
+        """The list groups by `sort_ts`, so a chat back from a snooze is filed
+        under its wake day. The row still dates itself off its message."""
+        self.assertEqual(asyncio.run(_row())["sort_ts"], DONE_TS)
+        woke = DONE_TS + 500
+        conn = _conn()
+        conn.execute("INSERT INTO message_triage (msg_id, snoozed_until) "
+                     "VALUES (-9102, ?)", (woke,))
+        conn.commit()
+        conn.close()
+        row = asyncio.run(_row())
+        self.assertEqual((row["last_ts"], row["sort_ts"]), (DONE_TS, woke))
+
 
 class MyOwnMessagesTest(unittest.TestCase):
     """My own message previews like anybody else's, credited to "You".

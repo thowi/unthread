@@ -2600,7 +2600,7 @@ async def list_chats(
     unread_expr = ("(SELECT COUNT(*) FROM messages m "
                    "WHERE m.chat_id = c.chat_id AND m.wa_unread = 1)")
     # `snooze_until` carries the wake time so the Snoozed view can show it.
-    # `wake_ts` re-sorts a chat that already woke on its own (see woke_at_sql).
+    # `sort_ts` re-sorts a chat that already woke on its own (see woke_at_sql).
     unread_filter = f"AND {unread_expr} > 0" if unread else ""
     # The app's own unread count for an un-threaded chat: messages you haven't
     # dealt with. A threaded chat badges its unread THREADS (n_threads) instead,
@@ -2622,6 +2622,8 @@ async def list_chats(
                {unread_expr} AS n_unread,
                cs.n_vis AS n_msgs,
                {_SHOWN_TS} AS last_ts,
+               MAX(COALESCE({_SHOWN_TS}, 0),
+                   COALESCE({chat_stats.woke_at_sql()}, 0)) AS sort_ts,
                {chat_stats.archived_sql()} AS archived,
                {chat_stats.snoozed_sql()} AS snoozed,
                {chat_stats.wake_at_sql()} AS snooze_until,
@@ -2634,10 +2636,7 @@ async def list_chats(
         LEFT JOIN threads t ON t.chat_id = c.chat_id
         WHERE 1 {unread_filter} {no_status}
         GROUP BY c.chat_id
-        ORDER BY pinned DESC,
-                 MAX(COALESCE({_SHOWN_TS}, 0),
-                     COALESCE({chat_stats.woke_at_sql()}, 0)) DESC NULLS LAST,
-                 n_msgs DESC
+        ORDER BY pinned DESC, sort_ts DESC, n_msgs DESC
         LIMIT ? OFFSET ?
     """
     async with db.execute(rows_sql, (limit, offset)) as cur:

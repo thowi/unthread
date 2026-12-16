@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { dayStart } from "./dates";
 
 // One clock the whole app can subscribe to.
 //
@@ -42,4 +43,12 @@ function subscribe(fn: () => void) {
  *  their labels age on screen instead of freezing at first render. */
 export function useNow(): number {
   return useSyncExternalStore(subscribe, () => now, () => now);
+}
+
+const today = () => dayStart(new Date());
+
+/** Local midnight in ms. Checked on the same tick, but renders its caller only
+ *  when the day changes. */
+export function useToday(): number {
+  return useSyncExternalStore(subscribe, today, today);
 }

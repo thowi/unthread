@@ -126,6 +126,8 @@ class ChatCard(BaseModel):
     n_unread: int = 0          # WhatsApp-native unread messages in the chat (snapshot)
     n_msgs: int | None
     last_ts: int | None
+    sort_ts: int | None = None  # what the chat list sorts by: last_ts, or when
+                                # the chat woke from a snooze if that is later
     threaded: bool = False     # in-scope: Has threads (drills into threads).
                                # else a 1:1/small group → drills into raw messages.
     archived: bool = False     # chat-level archived (un-threaded chats). Hidden
