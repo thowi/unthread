@@ -51,7 +51,7 @@ import { usePin } from "../lib/usePin";
 import { showUndoable } from "../lib/undo";
 import { dayLabel } from "../lib/dates";
 import {
-  chatDraftKey, usePersistedBool, useArchivedView,
+  chatDraftKey, usePersistedBool, useArchivedView, useDraftChats,
 } from "../lib/usePersisted";
 
 // One chat, as a conversation. Every chat opens here now: The threaded ones no
@@ -613,14 +613,23 @@ function Conversation() {
   //
   // A pinned chat stays: The list keeps offering it done or not, so a click on
   // its row must open it, history and all.
+  //
+  // So does a done chat with an unsent draft (feedback #35). `keptOpen` holds it
+  // once the draft is sent or cleared, until you leave or something opens again:
+  // My own message doesn't reopen a chat, so the draft alone would throw you out
+  // on Enter, or on emptying the box to start over.
   const loaded = head?.chat_id;
   const done = head != null && !head.has_open && !head.pinned;
+  const hasDraft = useDraftChats().has(chatId);
+  const keptOpen = useRef(false);
   useEffect(() => {
-    if (seeArchived || jumpTo || loaded !== chatId || !done) return;
+    if (loaded !== chatId) return;
+    keptOpen.current = done && (hasDraft || keptOpen.current);
+    if (seeArchived || jumpTo || !done || keptOpen.current) return;
     const next = chatBelow(chatId);
     if (next) navigate(chatHref(next), { replace: true, state: KEEP_PANE });
     else navigate(back, { replace: true });
-  }, [seeArchived, jumpTo, loaded, chatId, done, navigate, back]);
+  }, [seeArchived, jumpTo, loaded, chatId, done, hasDraft, navigate, back]);
 
   // Leaving the result behind: drop `m` so a reload no longer lands there, and
   // with it the bar. `q` stays: The results are still what you came from.

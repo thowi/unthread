@@ -229,3 +229,81 @@ describe("a send the server refuses", () => {
     expect(localStorage.getItem("unsent:draft:chat:a@g.us")).toBeNull();
   });
 });
+
+// Feedback #35: The list keeps a done chat with a draft open, but a click on its
+// row bounced straight back out.
+describe("a done chat", () => {
+  const CHAT = "c@g.us";
+  const openChat = async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MantineProvider>
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={[`/chats/${CHAT}`]}>
+            <KeyNavProvider>
+              <Routes>
+                <Route path="/chats" element={<div>Chat list</div>} />
+                <Route path="/chats/:chatId" element={<ConversationPage />} />
+              </Routes>
+            </KeyNavProvider>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </MantineProvider>,
+    );
+    const setOpen = async (has_open: boolean) => {
+      CHATS[CHAT].has_open = has_open;
+      await act(async () => {
+        await qc.invalidateQueries({ queryKey: ["chat-messages"] });
+        // React Query tells the page on the next timer tick.
+        await new Promise((r) => setTimeout(r));
+      });
+    };
+    return { setOpen };
+  };
+  const type = (text: string) =>
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
+  // Typed while the chat is open, then found done on the next visit.
+  const reopenWithDraft = async () => {
+    await openChat();
+    await screen.findByText(`${CHAT} message 5`);
+    type("half a reply");
+    cleanup();
+    CHATS[CHAT].has_open = false;
+    const opened = await openChat();
+    await screen.findByText(`${CHAT} message 5`);
+    expect(screen.getByRole("textbox")).toHaveProperty("value", "half a reply");
+    return opened;
+  };
+
+  beforeEach(() => { CHATS[CHAT] = chat(CHAT, 5); });
+  // The set of chats with a draft outlives localStorage.clear().
+  afterEach(() => {
+    if (screen.queryByRole("textbox")) type("");
+    delete CHATS[CHAT];
+  });
+
+  it("bounces to the list", async () => {
+    CHATS[CHAT].has_open = false;
+    await openChat();
+    await screen.findByText("Chat list");
+  });
+
+  it("stays with a draft, also once the draft is cleared", async () => {
+    const { setOpen } = await reopenWithDraft();
+    type("");
+    await setOpen(false);
+    expect(screen.queryByText("Chat list")).toBeNull();
+  });
+
+  it("stays once the draft is sent, until it opens and is done again", async () => {
+    const { setOpen } = await reopenWithDraft();
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await waitFor(() => expect(sendBodies).toHaveLength(1));
+    await setOpen(false);
+    expect(screen.queryByText("Chat list")).toBeNull();
+
+    await setOpen(true);
+    await setOpen(false);
+    await screen.findByText("Chat list");
+  });
+});
