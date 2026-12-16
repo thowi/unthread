@@ -273,7 +273,7 @@ function Shell() {
   // appear: One bar, one scope down here (the design port, stage 6).
   const listShowsList = desktop || isViewPath || view === "search";
   const listContent = listShowsList
-    ? (q ? <ChatResultsPage /> : <ListPage />)
+    ? (q ? <ChatResultsPage desktop={desktop} /> : <ListPage />)
     : <Outlet />;
 
   // Clearing drops the query but not your place: From /search there is nowhere

@@ -7,6 +7,7 @@ import { useText } from "../lib/contacts";
 import { useSearchQuery, hitHref, useSearch } from "../lib/search";
 import { useListNav } from "../nav/useListNav";
 import { useOpenChatId } from "../nav/openChat";
+import { AskAll } from "../components/AskAll";
 import { Avatar } from "../components/Avatar";
 import { SectionHead } from "../components/SectionHead";
 import { Snippet } from "../components/Snippet";
@@ -70,7 +71,7 @@ const hrefOf = (q: string) => (r: Result) =>
     ? hitHref(r.chat_id, r.msg_id, q)
     : hitHref(r.chat_id, null, q, true);
 
-export default function ChatResultsPage() {
+export default function ChatResultsPage({ desktop }: { desktop: boolean }) {
   const q = useSearchQuery();
   const { data: chatData } = useQuery({
     queryKey: ["chats"],
@@ -153,6 +154,9 @@ export default function ChatResultsPage() {
         <Title order={3}>Results</Title>
         <Text c="dimmed" fz={13} lineClamp={1}>“{q}”</Text>
       </Group>
+
+      {/* On desktop the main pane holds the question box (pages/Search). */}
+      {!desktop && <AskAll key={q} q={q} />}
 
       {loading && results.length === 0 ? (
         <Center mih={240}><Loader /></Center>
