@@ -71,7 +71,7 @@ class Matching(unittest.TestCase):
 
 def reset_db():
     conn = sqlite3.connect(DB)
-    for t in ("search_chunks", "message_triage", "messages", "threads", "chats"):
+    for t in ("search_chunks", "voice_transcripts", "message_triage", "messages", "threads", "chats"):
         conn.execute(f"DELETE FROM {t}")
     conn.commit()
     return conn
@@ -84,6 +84,13 @@ def add_msg(conn, msg_id, chat_id, ts, text):
         "INSERT INTO messages (msg_id, chat_id, from_me, ts, text, is_meta, "
         "content_hash) VALUES (?, ?, 0, ?, ?, 0, ?)",
         (msg_id, chat_id, ts, text, f"h{msg_id}"))
+    conn.commit()
+
+
+def add_voice(conn, msg_id, chat_id, ts, text, summary=None):
+    add_msg(conn, msg_id, chat_id, ts, None)
+    conn.execute("INSERT INTO voice_transcripts (msg_id, audio_sha256, text, summary) "
+                 "VALUES (?, ?, ?, ?)", (msg_id, f"a{msg_id}", text, summary))
     conn.commit()
 
 
@@ -142,6 +149,20 @@ class Endpoint(unittest.TestCase):
         page = self.get("appointment")
         self.assertEqual((self.chats(page), page["hits"][0]["msg_id"]), (["carl"], 4))
 
+    def test_a_voice_message_is_found_by_its_words(self):
+        add_voice(self.conn, 4, "carl@s.whatsapp.net", 9000, "the plumber comes Monday")
+        page = self.get("plumber")
+        self.assertEqual((self.chats(page), page["hits"][0]["msg_id"]), (["carl"], 4))
+        self.assertIn("[plumber]", page["hits"][0]["lines"][0]["body"])
+
+    def test_a_new_transcript_replaces_the_old_words(self):
+        add_voice(self.conn, 4, "carl@s.whatsapp.net", 9000, "the plumber comes Monday")
+        self.conn.execute("UPDATE voice_transcripts SET text = 'the painter' "
+                          "WHERE msg_id = 4")
+        self.conn.commit()
+        self.assertEqual(self.chats(self.get("plumber")), [])
+        self.assertEqual(self.chats(self.get("painter")), ["carl"])
+
     def test_the_reranker_filters_and_orders(self):
         with mock.patch.object(server, "_rerank_sync",
                                return_value={"hits": [{"passage": 2, "message": 1}]}):
@@ -168,6 +189,12 @@ class Index(unittest.TestCase):
         search_index._upsert(self.conn, chat_id, p, search_index._blob(unit(0)))
         self.conn.commit()
         self.assertEqual(search_index.sync_chat(self.conn, "anna@s.whatsapp.net"), [])
+
+    def test_a_transcript_is_embedded_with_its_summary_first(self):
+        add_voice(self.conn, 1, "anna@s.whatsapp.net", 1000, "um so the plumber",
+                  "Plumber is booked.")
+        [(_chat, p)] = search_index.sync_chat(self.conn, "anna@s.whatsapp.net")
+        self.assertIn("Plumber is booked.\num so the plumber", p[5])
 
     def test_a_passage_the_cut_no_longer_makes_is_dropped(self):
         add_msg(self.conn, 1, "anna@s.whatsapp.net", 1000, "hello")

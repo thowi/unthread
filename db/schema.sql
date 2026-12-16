@@ -994,3 +994,27 @@ CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF text, caption ON me
   INSERT INTO messages_fts(rowid, text, caption)
   VALUES (new.msg_id, new.text, new.caption);
 END;
+
+-- The same for voice transcripts, so a voice message is found by its words as
+-- soon as its transcript lands.
+CREATE VIRTUAL TABLE IF NOT EXISTS voice_fts USING fts5(
+  text, summary,
+  content='voice_transcripts',
+  content_rowid='msg_id',
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS voice_fts_ai AFTER INSERT ON voice_transcripts BEGIN
+  INSERT INTO voice_fts(rowid, text, summary)
+  VALUES (new.msg_id, new.text, new.summary);
+END;
+CREATE TRIGGER IF NOT EXISTS voice_fts_ad AFTER DELETE ON voice_transcripts BEGIN
+  INSERT INTO voice_fts(voice_fts, rowid, text, summary)
+  VALUES ('delete', old.msg_id, old.text, old.summary);
+END;
+CREATE TRIGGER IF NOT EXISTS voice_fts_au AFTER UPDATE OF text, summary ON voice_transcripts BEGIN
+  INSERT INTO voice_fts(voice_fts, rowid, text, summary)
+  VALUES ('delete', old.msg_id, old.text, old.summary);
+  INSERT INTO voice_fts(rowid, text, summary)
+  VALUES (new.msg_id, new.text, new.summary);
+END;

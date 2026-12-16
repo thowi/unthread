@@ -4323,6 +4323,7 @@ async def search_people(
 # Candidates each retriever brings to the merge, and the context a message found
 # only by its words, not yet in any indexed passage, is read with.
 _SEARCH_POOL = 100
+_SEARCH_VOICE = 10           # voice messages by words. Few, so weak matches stay few
 _SEARCH_LOOSE_S = 3600
 _SEARCH_LOOSE_ROWS = 20
 
@@ -4392,8 +4393,8 @@ def _rerank_sync(prompt: str):
 
 _ROW_SQL = f"""
     SELECT m.msg_id, CAST(m.ts AS INTEGER), m.from_me, {_sender_name_sql()},
-           COALESCE(NULLIF(TRIM(m.text), ''), NULLIF(TRIM(m.caption), ''))
-    FROM messages m {_sender_joins()}
+           {search.BODY}
+    FROM messages m {_sender_joins()} {search.BODY_JOIN}
 """
 
 
@@ -4423,23 +4424,31 @@ async def _ranked(db, q: str) -> tuple[list[_Key], dict[_Key, int]]:
             "SELECT rowid FROM messages_fts WHERE messages_fts MATCH ? "
             "ORDER BY rank LIMIT ?", (match, _SEARCH_POOL * 2)) as cur:
         fts_ids = [r[0] for r in await cur.fetchall()]
+    # Voice messages rank on their own: BM25 scores of two indexes don't compare.
+    async with db.execute(
+            "SELECT rowid FROM voice_fts WHERE voice_fts MATCH ? "
+            "ORDER BY rank LIMIT ?", (match, _SEARCH_VOICE)) as cur:
+        voice_ids = [r[0] for r in await cur.fetchall()]
     by_words: list[_Key] = []
+    by_voice: list[_Key] = []
     best: dict[_Key, int] = {}                 # candidate -> its best msg_id
-    if fts_ids:
-        ph = ",".join("?" * len(fts_ids))
+    if fts_ids or voice_ids:
+        ph = ",".join("?" * len(fts_ids + voice_ids))
         async with db.execute(
                 f"""SELECT m.msg_id, s.chunk_id FROM messages m
                     LEFT JOIN search_chunks s ON s.chat_id = m.chat_id
                      AND m.ts BETWEEN s.start_ts AND s.end_ts
-                    WHERE m.msg_id IN ({ph}) AND m.is_meta = 0""", fts_ids) as cur:
+                    WHERE m.msg_id IN ({ph}) AND m.is_meta = 0""",
+                fts_ids + voice_ids) as cur:
             chunk_of = {r[0]: r[1] for r in await cur.fetchall()}
-        for mid in fts_ids:
-            if mid not in chunk_of:
-                continue
-            k = ("c", chunk_of[mid]) if chunk_of[mid] is not None else ("m", mid)
-            if k not in best:
-                best[k] = mid
-                by_words.append(k)
+        for ids, ranking in ((fts_ids, by_words), (voice_ids, by_voice)):
+            for mid in ids:
+                if mid not in chunk_of:
+                    continue
+                k = ("c", chunk_of[mid]) if chunk_of[mid] is not None else ("m", mid)
+                best.setdefault(k, mid)
+                if k not in ranking:
+                    ranking.append(k)
 
     # Meaning. A failed embedding call costs the search its vector half, not
     # the whole answer: The words still find what they find.
@@ -4455,7 +4464,7 @@ async def _ranked(db, q: str) -> tuple[list[_Key], dict[_Key, int]]:
         except Exception as e:
             logger.warning("search: query embedding failed: %s", str(e)[:120])
 
-    return search.rrf(by_words[:_SEARCH_POOL], by_meaning), best
+    return search.rrf(by_words[:_SEARCH_POOL], by_voice, by_meaning), best
 
 
 async def _candidates(db, keys: list[_Key], best: dict[_Key, int]) -> list:

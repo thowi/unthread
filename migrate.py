@@ -559,6 +559,11 @@ def main() -> int:
         conn.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
         conn.commit()
         rebuilt = True
+    n_voice = conn.execute("SELECT COUNT(*) FROM voice_transcripts").fetchone()[0]
+    n_voice_fts = conn.execute("SELECT COUNT(*) FROM voice_fts_docsize").fetchone()[0]
+    if n_voice_fts != n_voice:
+        conn.execute("INSERT INTO voice_fts(voice_fts) VALUES('rebuild')")
+        conn.commit()
 
     # 4. Refresh the planner statistics. Without sqlite_stat1 SQLite plans from
     #    hardcoded heuristics, which on this corpus picked a plain chat_id scan
@@ -603,6 +608,7 @@ def main() -> int:
     print(f"  send queue kinds: {'widened for edit + image' if resent else 'already ok'}")
     print(f"  fts: {'rebuilt' if rebuilt else 'in sync'} "
           f"({n_msgs} messages, was {n_fts} indexed)")
+    print(f"  voice fts: {n_voice} transcript(s), was {n_voice_fts} indexed")
     print(f"  chat_stats rebuilt: {n_stats} chat(s)")
     print(f"  emoji ranked: {n_emoji} distinct")
     print(f"  planner stats: {'ANALYZE run' if analyzed else 'unchanged'}")

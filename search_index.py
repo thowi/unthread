@@ -38,15 +38,13 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
                     datefmt="%H:%M:%S")
 logger = logging.getLogger("search_index")
 
-_BODY = "COALESCE(NULLIF(TRIM(m.text), ''), NULLIF(TRIM(m.caption), ''))"
-
 
 def chat_rows(conn, chat_id: str) -> list[search.Row]:
     """One chat's messages in time order, with the author's display name."""
     return [tuple(r) for r in conn.execute(
         f"""SELECT m.msg_id, CAST(m.ts AS INTEGER), m.from_me,
-                   {server._sender_name_sql()}, {_BODY}
-            FROM messages m {server._sender_joins()}
+                   {server._sender_name_sql()}, {search.BODY}
+            FROM messages m {server._sender_joins()} {search.BODY_JOIN}
             WHERE m.chat_id = ? AND m.is_meta = 0 AND m.ts IS NOT NULL
             ORDER BY m.ts, m.msg_id""", (chat_id,))]
 
