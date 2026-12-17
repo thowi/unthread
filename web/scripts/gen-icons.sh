@@ -10,12 +10,10 @@
 # Requires rsvg-convert (crisp SVG raster) + ImageMagick (.ico packing, padding):
 #     brew install librsvg imagemagick
 #
-# Each variant lands in a different frame, so each gets its own padding. The
-# master is full bleed (its artwork touches the viewBox edge), so the padding
-# has to be added HERE: An earlier master carried ~22% of its own, and when it
-# was replaced by a full-bleed one the iOS home-screen icon went edge to edge.
-# That is what --check exists to catch: The arithmetic below was never wrong,
-# nothing verified its output.
+# The master is full bleed with rounded corners. The two icons that a
+# platform masks itself (Apple's squircle, the launcher's maskable crop) get a
+# square copy instead, still full bleed: The platform rounds the corners, and
+# our own transparent corners would show as slivers under its mask.
 #
 # Sources:
 #   apple-touch-icon    https://developer.apple.com/library/archive/documentation/AppleApplications/Reference/SafariWebContent/ConfiguringWebApplications/ConfiguringWebApplications.html
@@ -31,24 +29,15 @@ SRC="${ROOT}/graphics/icon.svg"
 OUT="${ROOT}/public"
 
 # Apple applies a squircle mask to this 180px square and nothing else: No
-# manifest, no purpose, no dark variant. Apple documents no background rule for
-# web clips, so the master's transparency is kept (iOS composites it on the home
-# screen's own icon plate, which is what already looks right in dark mode).
-# Apple's HIG asks for padding ("you don't need to fill the entire icon canvas
-# with content") without giving a number, so this one is by eye on a real home
-# screen: 80% read slightly large against neighbouring app icons, 72% sits right.
+# manifest, no purpose, no dark variant. It fills transparency with black, so
+# the square copy keeps the teal out to every edge.
 APPLE_PX=180
-APPLE_CONTENT=130        # 72%
 
-# Maskable icons are cropped by the launcher to a shape it picks, so only a
-# centred circle of 80% diameter is guaranteed visible, and the canvas must be
-# opaque or the crop shows through. Our artwork's furthest ink is the rounded
-# square's corner, near the bbox diagonal: 288 keeps it inside that circle,
-# where a naive "80% of the canvas" (410) would cut the corners off.
+# Maskable icons are cropped by the launcher to a shape it picks. Only a
+# centered circle of 80% diameter is guaranteed visible, and the canvas must be
+# opaque. The heart's furthest ink is ~182px from the center at 512px, inside
+# the 204px safe radius. The threads run off the edge on purpose.
 MASK_PX=512
-MASK_CONTENT=288
-MASK_SAFE_R=204          # 80% diameter / 2, rounded down
-BG="#ffffff"             # the opaque plate under the maskable icon
 
 check_deps() {
     command -v rsvg-convert >/dev/null 2>&1 || {
@@ -69,18 +58,17 @@ generate() {
     rsvg-convert -w 192 -h 192 "${SRC}" -o "${OUT}/icon-192.png"
     rsvg-convert -w 512 -h 512 "${SRC}" -o "${OUT}/icon-512.png"
 
+    # Square copy for the platforms that apply their own mask.
+    sed 's/rx="112"/rx="0"/' "${SRC}" > "${OUT}/.square.svg"
+    grep -q 'rx="0"' "${OUT}/.square.svg" || {
+        echo "gen-icons: master lost its rx=\"112\" corner" >&2; exit 1; }
     # -strip everywhere magick writes: It stamps a creation date otherwise, so an
     # unchanged master would still produce new bytes and dirty the tree.
-    rsvg-convert -w "${APPLE_CONTENT}" -h "${APPLE_CONTENT}" "${SRC}" -o "${OUT}/.apple.png"
-    magick "${OUT}/.apple.png" -background none -gravity center \
-        -extent "${APPLE_PX}x${APPLE_PX}" -strip "${OUT}/apple-touch-icon.png"
-    rm -f "${OUT}/.apple.png"
-
-    rsvg-convert -w "${MASK_CONTENT}" -h "${MASK_CONTENT}" "${SRC}" -o "${OUT}/.mask.png"
-    magick "${OUT}/.mask.png" -background "${BG}" -gravity center \
-        -extent "${MASK_PX}x${MASK_PX}" -alpha remove -alpha off -strip \
-        "${OUT}/icon-maskable-512.png"
-    rm -f "${OUT}/.mask.png"
+    rsvg-convert -w "${APPLE_PX}" -h "${APPLE_PX}" "${OUT}/.square.svg" \
+        | magick - -alpha off -strip "${OUT}/apple-touch-icon.png"
+    rsvg-convert -w "${MASK_PX}" -h "${MASK_PX}" "${OUT}/.square.svg" \
+        | magick - -alpha off -strip "${OUT}/icon-maskable-512.png"
+    rm -f "${OUT}/.square.svg"
 
     # Multi-resolution .ico for tabs/bookmarks/legacy.
     rsvg-convert -w 48 -h 48 "${SRC}" -o "${OUT}/.f48.png"
@@ -116,37 +104,19 @@ check() {
     check_size "${OUT}/icon-512.png" 512 512
     check_size "${OUT}/icon-maskable-512.png" "${MASK_PX}" "${MASK_PX}"
 
-    # Apple: The ink must sit inside the padded box, centred. The master is
-    # narrower than it is tall, so only the height is held to APPLE_CONTENT.
-    read -r w h x y < <(ink "${OUT}/apple-touch-icon.png")
-    local pad=$(( (APPLE_PX - APPLE_CONTENT) / 2 ))
-    if [ "${h}" -le "${APPLE_CONTENT}" ] && [ "${w}" -le "${APPLE_CONTENT}" ] \
-       && [ "${x}" -ge "$((pad - 1))" ] && [ "${y}" -ge "$((pad - 1))" ]; then
-        ok "apple-touch-icon ink ${w}x${h} at +${x}+${y} (>=${pad}px padding)"
-    else
-        bad "apple-touch-icon ink ${w}x${h} at +${x}+${y}: wants <=${APPLE_CONTENT}px" \
-            "with >=${pad}px on every side. iOS renders this edge to edge."
-    fi
-
-    # Full bleed is the point of the "any" icons: Ink should reach the edge.
+    # Full bleed: Ink should reach the edge.
     read -r w h x y < <(ink "${OUT}/icon-512.png")
     [ "${h}" -ge 500 ] && ok "icon-512 is full bleed (${w}x${h})" \
         || bad "icon-512 ink is only ${w}x${h}: purpose \"any\" wants no padding"
 
-    # Maskable: Opaque, and no ink outside the guaranteed circle. Painting the
-    # safe circle over in BG must leave a uniform canvas: Anything left is ink
-    # a circular launcher mask would cut off.
-    local alpha; alpha="$(magick "${OUT}/icon-maskable-512.png" -format "%A" info:)"
-    [ "${alpha}" = "False" ] || [ "${alpha}" = "Undefined" ] \
-        && ok "maskable is opaque" || bad "maskable has an alpha channel (${alpha})"
-    local c=$((MASK_PX / 2)) spill
-    spill="$(magick "${OUT}/icon-maskable-512.png" +antialias -fill "${BG}" \
-        -draw "circle ${c},${c} ${c},$((c - MASK_SAFE_R))" \
-        -fuzz 2% -format "%[fx:(1-mean)*w*h]" info:)"
-    spill="${spill%%.*}"
-    [ "${spill:-0}" -le 40 ] \
-        && ok "maskable ink is inside the ${MASK_SAFE_R}px safe radius" \
-        || bad "maskable has ~${spill}px of ink outside the safe circle"
+    # Masked icons: Opaque to the corner, or the platform mask shows slivers.
+    for f in apple-touch-icon.png icon-maskable-512.png; do
+        local a; a="$(magick "${OUT}/${f}" -format "%A %[fx:p[0,0].a]" info:)"
+        case "${a}" in
+            False*|Undefined*|*" 1") ok "${f} is opaque to the corner" ;;
+            *) bad "${f} is not opaque (${a})" ;;
+        esac
+    done
 
     # The .ico carries the small sizes browsers actually pick from.
     local sizes; sizes="$(magick identify -format "%w " "${OUT}/favicon.ico" | tr -d '\n')"
