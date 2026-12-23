@@ -36,14 +36,17 @@
      left is the indent on its far side, which is what says whose message it is.
      A token because the phone wants a different one (see below). */
   --ut-bubble-max: 78%;
+  /* The most a bubble gets, whatever its share of the feed. */
+  --ut-bubble-cap: 700px;
 }
 
 /* On a phone that indent was ~80px of a 375px screen, spent on saying something
-   the bubble's side and colour already say (feedback #4). Halve it. Above ~630px
-   the rule changes nothing: The 560px cap wins there anyway. */
+   the bubble's side and colour already say (feedback #4). Halve it. In a
+   feed above ~630px the cap binds instead. */
 @media (max-width: 899px) {
   :root {
     --ut-bubble-max: 89%;
+    --ut-bubble-cap: 560px;
   }
 }
 

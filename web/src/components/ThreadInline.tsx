@@ -71,7 +71,7 @@ export function ThreadInline({
         // The received bubble's column, exactly (MessageBubble). A card stands
         // in for messages that arrived, so it is one of them: Full width made it
         // read as chrome across the feed rather than as something someone said.
-        maxWidth: "min(560px, 78%)",
+        maxWidth: "min(var(--ut-bubble-cap), 78%)",
         // The bubble's own run spacing (MessageBubble): a card stands in the feed
         // where a run of messages would, so it keeps the same air above it.
         margin: "12px 2px 4px",

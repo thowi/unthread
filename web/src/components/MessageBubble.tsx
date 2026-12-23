@@ -143,7 +143,7 @@ export function MessageBubble({
       <div
         style={{
           position: "relative",
-          maxWidth: "min(560px, var(--ut-bubble-max))", minWidth: 0,
+          maxWidth: "min(var(--ut-bubble-cap), var(--ut-bubble-max))", minWidth: 0,
           padding: "8px 12px 4px",
           borderRadius: "var(--mantine-radius-lg)",
           // The tail corner is square, not merely tighter: At 6px it read as a
