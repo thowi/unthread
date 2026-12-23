@@ -48,7 +48,12 @@ logger = logging.getLogger("disentangle")
 _TZ = ZoneInfo(THREAD_TZ)
 
 METHOD = "llm_disentangle"
-_BODY = "COALESCE(NULLIF(TRIM(m.text),''), NULLIF(TRIM(m.caption),''), '[media]')"
+# A subquery, not a join: The eval scripts put _BODY in queries of their own.
+_IMAGE = """(SELECT '[image: ' || i.description
+                    || COALESCE(' Text: "' || i.text || '"', '') || ']'
+             FROM image_descriptions i WHERE i.msg_id = m.msg_id)"""
+_BODY = ("COALESCE(NULLIF(TRIM(m.text),''), NULLIF(TRIM(m.caption),''), "
+         f"{_IMAGE}, '[media]')")
 
 # The splitting half of this prompt was tuned against 45 sampled days on
 # gpt-5.6-luna. v4 (2026-09-04) chased group COUNT; v5 (2026-09-05) chases

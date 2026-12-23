@@ -26,7 +26,7 @@ and re-ingests the same audio under a positive msg_id. Keyed by msg_id, every
 backfill would re-buy a transcript we already have.
 
 Two callers. The server buys a transcript the moment a voice note lands, by
-calling `run()` on a worker thread (server.transcribe_new). This CLI is the batch
+calling `run()` on a worker thread (server.read_new_media). This CLI is the batch
 one, for the messages that path never sees: Anything from a phone backfill, and
 anything older than the live window.
 
@@ -140,19 +140,19 @@ def _clean(value) -> list[str]:
     return [s for s in out if s]
 
 
-def audio_for(conn, msg_id: int) -> tuple[bytes, str] | None:
-    """One message's audio bytes and mime, or None when we hold neither.
+def media_bytes(conn, msg_id: int) -> tuple[bytes, str | None] | None:
+    """One message's media bytes and mime, or None when we hold neither.
 
     Same order as the server's /api/media: The preview cache first, then the raw
     extracted tree. It is a separate function because that one is async, gated on
-    the retention window, and returns a FileResponse. A transcript outlives the
-    bytes, so the age gate must NOT apply here."""
+    the retention window, and returns a FileResponse. What we read from it
+    outlives the bytes, so the age gate must NOT apply here."""
     row = conn.execute(
         "SELECT rel_path, mime FROM media_cache WHERE msg_id = ?", (msg_id,)).fetchone()
     if row is not None:
         p = (MEDIA_CACHE_DIR / row[0]).resolve()
         if p.is_relative_to(MEDIA_CACHE_DIR.resolve()) and p.is_file():
-            return p.read_bytes(), row[1] or "audio/ogg"
+            return p.read_bytes(), row[1]
     row = conn.execute(
         "SELECT m.media_path, m.mime, c.media_base FROM messages m "
         "JOIN chats c ON c.chat_id = m.chat_id WHERE m.msg_id = ?", (msg_id,)).fetchone()
@@ -161,7 +161,7 @@ def audio_for(conn, msg_id: int) -> tuple[bytes, str] | None:
     p = (MEDIA_ROOT / f"{row[2] or ''}{row[0]}").resolve()
     if not p.is_relative_to(MEDIA_ROOT.resolve()) or not p.is_file():
         return None
-    return p.read_bytes(), row[1] or "audio/ogg"
+    return p.read_bytes(), row[1]
 
 
 def duration_of(audio: bytes) -> float:
@@ -193,7 +193,7 @@ def _finish_reason(resp) -> str:
         return ""
 
 
-def _call(client, model, contents, schema, max_out, limiter, what):
+def call_json(client, model, contents, schema, max_out, limiter, what):
     """One structured-JSON Gemini call, retried like the rest of the pipeline.
 
     Returns (data, None) on success, or (None, reason) when the model ended the
@@ -233,8 +233,8 @@ def transcribe_one(client, audio: bytes, mime: str, limiter: RateLimiter) -> dic
     from google.genai import types
     max_out = max(600, int(duration_of(audio) * TRANSCRIBE_TOKENS_PER_SEC))
     part = types.Part.from_bytes(data=audio, mime_type=mime)
-    data, reason = _call(client, TRANSCRIBE_MODEL, [part, _TRANSCRIBE_PROMPT],
-                         _TRANSCRIBE_SCHEMA, max_out, limiter, "transcribe")
+    data, reason = call_json(client, TRANSCRIBE_MODEL, [part, _TRANSCRIBE_PROMPT],
+                             _TRANSCRIBE_SCHEMA, max_out, limiter, "transcribe")
     if data is None:
         return {"failed": reason}
     text = "\n\n".join(_clean(data.get("paragraphs")))
@@ -248,8 +248,8 @@ def transcribe_one(client, audio: bytes, mime: str, limiter: RateLimiter) -> dic
     prompt = _SUMMARY_PROMPT.format(
         n_sentences=summary_sentences(n_words), lang=lang or "the same language",
         text=text)
-    sdata, _ = _call(client, TRANSCRIBE_MODEL, prompt, _SUMMARY_SCHEMA, 1200,
-                     limiter, "summarize")
+    sdata, _ = call_json(client, TRANSCRIBE_MODEL, prompt, _SUMMARY_SCHEMA, 1200,
+                         limiter, "summarize")
     # A summary that fails is not worth failing the transcript over: The
     # transcript is the feature, the summary is a convenience on top of it.
     if sdata:
@@ -331,19 +331,19 @@ def run(conn, ids, concurrency: int = TRANSCRIBE_CONCURRENCY,
     """Transcribe `ids` (message ids), reusing the cache. Returns (done, failed).
 
     Synchronous and self-contained, so a caller with its own connection can run it
-    on a worker thread: server.transcribe_new does exactly that when a voice note
+    on a worker thread: server.read_new_media does exactly that when a voice note
     lands, which is what makes a transcript appear without waiting for a batch."""
     # Read the bytes and check the cache on the calling thread: Workers only make
     # the calls, and a message whose audio we no longer hold never becomes a job.
     jobs, no_audio = [], 0
     for msg_id in ids:
-        got = audio_for(conn, msg_id)
+        got = media_bytes(conn, msg_id)
         if got is None:
             no_audio += 1
             continue
         audio, mime = got
         h = hashlib.sha256(audio).hexdigest()
-        jobs.append((msg_id, audio, mime, h,
+        jobs.append((msg_id, audio, mime or "audio/ogg", h,
                      None if retranscribe else _cached(conn, h)))
     if no_audio:
         logger.info("%d have no bytes here (not downloaded, or purged)", no_audio)

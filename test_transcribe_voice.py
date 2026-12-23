@@ -37,7 +37,7 @@ def _conn():
 
 
 class FakeResp:
-    """Just enough of a google.genai response for _call to read."""
+    """Just enough of a google.genai response for call_json to read."""
 
     def __init__(self, text, finish="STOP", usage=None):
         self.text = text
@@ -261,20 +261,20 @@ class AudioForTest(unittest.TestCase):
         conn.execute("INSERT INTO media_cache (msg_id, kind, rel_path, mime, bytes) "
                      "VALUES (-501,'audio','c.ogg','audio/ogg',6)")
         conn.commit()
-        self.assertEqual(T.audio_for(conn, -501), (b"cached", "audio/ogg"))
+        self.assertEqual(T.media_bytes(conn, -501), (b"cached", "audio/ogg"))
         conn.close()
 
     def test_the_raw_tree_is_the_fallback(self):
         (T.MEDIA_ROOT / BASE / "one.opus").write_bytes(b"raw")
         conn = _conn()
-        self.assertEqual(T.audio_for(conn, -502)[0], b"raw")
+        self.assertEqual(T.media_bytes(conn, -502)[0], b"raw")
         conn.close()
 
     def test_no_bytes_anywhere_is_not_an_error(self):
         """A wa-web message the bridge never downloaded, or media we purged. It
         is skipped, because a transcript run must not fail on one."""
         conn = _conn()
-        self.assertIsNone(T.audio_for(conn, -503))
+        self.assertIsNone(T.media_bytes(conn, -503))
         conn.close()
 
     def test_a_cache_row_without_its_file_falls_through(self):
@@ -283,7 +283,7 @@ class AudioForTest(unittest.TestCase):
                      "VALUES (-502,'audio','gone.ogg','audio/ogg',1)")
         (T.MEDIA_ROOT / BASE / "one.opus").write_bytes(b"raw")
         conn.commit()
-        self.assertEqual(T.audio_for(conn, -502)[0], b"raw")
+        self.assertEqual(T.media_bytes(conn, -502)[0], b"raw")
         conn.close()
 
     def test_a_path_escaping_its_root_is_refused(self):
@@ -291,7 +291,7 @@ class AudioForTest(unittest.TestCase):
         conn.execute("UPDATE messages SET media_path = ? WHERE msg_id = -502",
                      ("../../etc/passwd",))
         conn.commit()
-        self.assertIsNone(T.audio_for(conn, -502))
+        self.assertIsNone(T.media_bytes(conn, -502))
         conn.close()
 
 
@@ -483,7 +483,7 @@ class Recorder:
 class LiveTriggerTest(unittest.TestCase):
     """A voice note is transcribed when it ARRIVES, not on the next batch run.
 
-    api/ingest.py calls server.transcribe_new() from the media-cache path. What
+    api/ingest.py calls server.read_new_media() from the media-cache path. What
     matters here is the arithmetic around the paid call, not the call: That a
     burst costs one pass, that a note landing mid-pass is still bought, and that
     a pass which buys nothing cannot spin."""
@@ -491,26 +491,26 @@ class LiveTriggerTest(unittest.TestCase):
     def setUp(self):
         self.events = Recorder()
         server.app.state.events = self.events
-        self._coalesce = server._TRANSCRIBE_COALESCE_S
-        self._sync = server._transcribe_sync
-        server._TRANSCRIBE_COALESCE_S = 0
-        server._transcribing = False
+        self._coalesce = server._MEDIA_COALESCE_S
+        self._sync = server._read_media_sync
+        server._MEDIA_COALESCE_S = 0
+        server._reading_media = False
 
     def tearDown(self):
-        server._TRANSCRIBE_COALESCE_S = self._coalesce
-        server._transcribe_sync = self._sync
-        server._transcribing = False
+        server._MEDIA_COALESCE_S = self._coalesce
+        server._read_media_sync = self._sync
+        server._reading_media = False
 
     def test_a_pass_that_bought_something_wakes_the_page(self):
-        server._transcribe_sync = lambda: 2
-        asyncio.run(server.transcribe_new())
+        server._read_media_sync = lambda: 2
+        asyncio.run(server.read_new_media())
         self.assertEqual(self.events.published, [{"type": "changed"}])
 
     def test_a_pass_that_bought_nothing_says_nothing(self):
         """Every ingest of any media could trigger this. A bump per no-op would
         make the SPA refetch the whole list for nothing."""
-        server._transcribe_sync = lambda: 0
-        asyncio.run(server.transcribe_new())
+        server._read_media_sync = lambda: 0
+        asyncio.run(server.read_new_media())
         self.assertEqual(self.events.published, [])
 
     def test_a_failure_never_reaches_the_ingest(self):
@@ -518,31 +518,31 @@ class LiveTriggerTest(unittest.TestCase):
         never the upload that was going fine."""
         def boom():
             raise RuntimeError("gemini is having a day")
-        server._transcribe_sync = boom
-        asyncio.run(server.transcribe_new())        # must not raise
-        self.assertFalse(server._transcribing)
+        server._read_media_sync = boom
+        asyncio.run(server.read_new_media())        # must not raise
+        self.assertFalse(server._reading_media)
 
     def test_a_burst_costs_one_pass(self):
         calls = []
 
         async def _both():
-            server._transcribe_sync = lambda: (calls.append(1), 1)[1]
-            first = asyncio.create_task(server.transcribe_new())
+            server._read_media_sync = lambda: (calls.append(1), 1)[1]
+            first = asyncio.create_task(server.read_new_media())
             # The second note lands while the first trigger is still in flight.
-            await server.transcribe_new()
+            await server.read_new_media()
             await first
 
         asyncio.run(_both())
         self.assertEqual(len(calls), 1)
 
     def test_the_in_flight_guard_is_released(self):
-        server._transcribe_sync = lambda: 1
-        asyncio.run(server.transcribe_new())
-        self.assertFalse(server._transcribing)
+        server._read_media_sync = lambda: 1
+        asyncio.run(server.read_new_media())
+        self.assertFalse(server._reading_media)
 
 
 class LivePassTest(unittest.TestCase):
-    """_transcribe_sync's loop. It re-checks because the guard above drops the
+    """_read_media_sync's loop. It re-checks because the guard above drops the
     trigger for a note that lands mid-pass, so the running pass has to find it."""
 
     def setUp(self):
@@ -555,7 +555,7 @@ class LivePassTest(unittest.TestCase):
         batches = [[-901, -902], [-903], []]
         T.candidates = lambda conn, limit, **kw: batches.pop(0) if batches else []
         T.run = lambda conn, ids, *a, **kw: (len(ids), 0)
-        self.assertEqual(server._transcribe_sync(), 3)
+        self.assertEqual(server._read_media_sync(), 3)
 
     def test_a_pass_that_stored_nothing_ends_the_loop(self):
         """A message whose audio we no longer hold is a candidate forever. It
@@ -568,14 +568,14 @@ class LivePassTest(unittest.TestCase):
 
         T.candidates = candidates
         T.run = lambda conn, ids, *a, **kw: (0, 0)
-        self.assertEqual(server._transcribe_sync(), 0)
+        self.assertEqual(server._read_media_sync(), 0)
         self.assertEqual(len(seen), 1)
 
     def test_it_stops_at_the_pass_cap(self):
         """Nothing that spends money runs unbounded with nobody watching."""
         T.candidates = lambda conn, limit, **kw: [-905]
         T.run = lambda conn, ids, *a, **kw: (1, 0)
-        self.assertEqual(server._transcribe_sync(), server._TRANSCRIBE_LIVE_PASSES)
+        self.assertEqual(server._read_media_sync(), server._MEDIA_LIVE_PASSES)
 
 
 if __name__ == "__main__":

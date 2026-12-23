@@ -71,7 +71,7 @@ class Matching(unittest.TestCase):
 
 def reset_db():
     conn = sqlite3.connect(DB)
-    for t in ("search_chunks", "voice_transcripts", "message_triage", "messages", "threads", "chats"):
+    for t in ("search_chunks", "voice_transcripts", "image_descriptions", "message_triage", "messages", "threads", "chats"):
         conn.execute(f"DELETE FROM {t}")
     conn.commit()
     return conn
@@ -91,6 +91,14 @@ def add_voice(conn, msg_id, chat_id, ts, text, summary=None):
     add_msg(conn, msg_id, chat_id, ts, None)
     conn.execute("INSERT INTO voice_transcripts (msg_id, audio_sha256, text, summary) "
                  "VALUES (?, ?, ?, ?)", (msg_id, f"a{msg_id}", text, summary))
+    conn.commit()
+
+
+def add_image(conn, msg_id, chat_id, ts, description, text=None, caption=None):
+    add_msg(conn, msg_id, chat_id, ts, None)
+    conn.execute("UPDATE messages SET caption = ? WHERE msg_id = ?", (caption, msg_id))
+    conn.execute("INSERT INTO image_descriptions (msg_id, image_sha256, description, text) "
+                 "VALUES (?, ?, ?, ?)", (msg_id, f"i{msg_id}", description, text))
     conn.commit()
 
 
@@ -154,6 +162,15 @@ class Endpoint(unittest.TestCase):
         page = self.get("plumber")
         self.assertEqual((self.chats(page), page["hits"][0]["msg_id"]), (["carl"], 4))
         self.assertIn("[plumber]", page["hits"][0]["lines"][0]["body"])
+
+    def test_an_image_is_found_by_what_it_shows_and_by_its_text(self):
+        add_image(self.conn, 4, "carl@s.whatsapp.net", 9000,
+                  "Poster for a concert", "Doors open 20:00", caption="Coming?")
+        for q in ("poster", "doors"):
+            page = self.get(q)
+            self.assertEqual((self.chats(page), page["hits"][0]["msg_id"]), (["carl"], 4))
+        self.assertEqual(page["hits"][0]["lines"][0]["body"],
+                         "Coming?\nImage: Poster for a concert\n[Doors] open 20:00")
 
     def test_a_new_transcript_replaces_the_old_words(self):
         add_voice(self.conn, 4, "carl@s.whatsapp.net", 9000, "the plumber comes Monday")

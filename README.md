@@ -70,7 +70,8 @@ tables, an FTS5 index over all chats) and drops explicitly-retired ones (e.g. th
 `importance` table + `threads.importance*` columns, removed 2026-07-07). It never
 touches raw message rows or cached embeddings. A freshly ingested DB already has
 the current schema, so `migrate.py` is only for DBs created before these landed. Out-of-scope chats keep everything and stay
-full-text searchable (`messages_fts`, voice transcripts in `voice_fts`), they just get no threads.
+full-text searchable (`messages_fts`, voice transcripts in `voice_fts`, image
+descriptions in `image_fts`), they just get no threads.
 
 [`analyze.sh`](analyze.sh) chains these steps (`migrate → ingest → contacts →
 scope → thread → summarize → cache_media → prune_media`) into one idempotent

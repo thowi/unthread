@@ -343,6 +343,16 @@ TRANSCRIBE_MAX_AGE_DAYS: int = int(os.environ.get("TRANSCRIBE_MAX_AGE_DAYS", "30
 # to reach what is already on screen. See transcribe_voice.candidates.
 TRANSCRIBE_PROMPT_VER: str = "v3"
 
+# --------------------------------------------------------- image descriptions --
+# What an image shows and the text on it, for threading and search
+# (describe_images.py). About $0.0004 per image, measured 2026-12-23.
+IMAGE_MODEL: str = os.environ.get("IMAGE_MODEL", "gemini-3.1-flash-lite")
+IMAGE_CONCURRENCY: int = int(os.environ.get("IMAGE_CONCURRENCY", "4"))
+# Images are described on arrival. The window only catches what a failed call
+# left behind, and keeps the archive's older images from being bought.
+IMAGE_MAX_AGE_DAYS: int = int(os.environ.get("IMAGE_MAX_AGE_DAYS", "2"))
+IMAGE_PROMPT_VER: str = "v1"
+
 # ----------------------------------------------------------------- clustering --
 # MiniBatchKMeans over the message embeddings → cross-chat topics. k defaults to
 # a sqrt heuristic (≈ sqrt(n/2)). Override with cluster.py --k. method recorded

@@ -866,8 +866,8 @@ async def lifespan(app: FastAPI):
     # here (it needs the notification rules) and is called from there, and a
     # direct import would close the circle.
     app.state.push_new = push_new
-    # Same arrangement for the voice transcripts a fresh voice note needs.
-    app.state.transcribe_new = transcribe_new
+    # Same arrangement for reading a fresh voice note or image.
+    app.state.read_new_media = read_new_media
     # ONE connection for the whole process lifetime, and since the reader pool it
     # is the WRITE connection: Reads borrow from app.state.readers instead (see
     # ReaderPool for why writes must not). It has a sharp edge worth knowing,
@@ -1722,35 +1722,40 @@ async def push_triage() -> None:
         _triage_pending = False
 
 
-# ------------------------------------------------------ live transcription --
+# ------------------------------------------------- reading media on arrival --
 # A voice message is only useful when you can read it, and the reader is looking
 # at the chat NOW. So the transcript is bought the moment the audio lands rather
-# than on the next batch run: api/ingest.py calls transcribe_new() from the
+# than on the next batch run: api/ingest.py calls read_new_media() from the
 # media-cache path, the one point where both the message row and its bytes exist.
 #
 # The phone backfill writes messages.media_path directly and never passes through
 # there, so the archive's own history still belongs to `ut transcribe`.
+#
+# An image is described on the same trigger (describe_images.py).
 
 # A voice note usually arrives with friends, so wait a moment and buy the whole
 # burst in one pass instead of a thread per message.
-_TRANSCRIBE_COALESCE_S = 5
+_MEDIA_COALESCE_S = 5
 # Most one pass will buy. A pass re-checks when it is done, so a real burst still
 # finishes. The cap is here so an unexpected backlog (a re-ingest, a bug) cannot
 # spend the whole archive's worth of calls with nobody watching.
-_TRANSCRIBE_LIVE_MAX = 20
-_TRANSCRIBE_LIVE_PASSES = 3
+_MEDIA_LIVE_MAX = 20
+_MEDIA_LIVE_PASSES = 3
 
-# True while a live transcription pass is scheduled or running. See _push_pending.
-_transcribing = False
+# True while a live pass is scheduled or running. See _push_pending.
+_reading_media = False
 
 
-def _transcribe_sync() -> int:
-    """Transcribe what is pending, newest first. For a worker thread.
+def _read_media_sync() -> int:
+    """Transcribe and describe what is pending, newest first. For a worker thread.
+
+    Returns the number of new transcripts.
 
     Its own sqlite3 connection, not the app's aiosqlite one: This runs off the
     event loop, and transcribe_voice.py is synchronous throughout. Imported here
     rather than at module scope so the server does not carry the Gemini client
     machinery (or transcribe_voice's logging setup) just to boot."""
+    import describe_images
     import transcribe_voice
 
     conn = sqlite3.connect(DB_PATH, timeout=DB_BUSY_TIMEOUT_S)
@@ -1762,41 +1767,41 @@ def _transcribe_sync() -> int:
         # Re-check after each pass: A voice note can land WHILE this one runs, and
         # the in-flight guard drops its trigger. A pass that stored nothing ends
         # the loop, so a message whose bytes we don't hold cannot spin here.
-        for _ in range(_TRANSCRIBE_LIVE_PASSES):
-            ids = transcribe_voice.candidates(conn, _TRANSCRIBE_LIVE_MAX,
+        for _ in range(_MEDIA_LIVE_PASSES):
+            ids = transcribe_voice.candidates(conn, _MEDIA_LIVE_MAX,
                                               retranscribe=False, retry_failed=False)
-            if not ids:
-                break
-            done, failed = transcribe_voice.run(conn, ids)
-            if not done + failed:
-                break
+            done, failed = transcribe_voice.run(conn, ids) if ids else (0, 0)
             total += done
+            images = describe_images.candidates(conn, _MEDIA_LIVE_MAX)
+            stored = done + failed + (sum(describe_images.run(conn, images)) if images else 0)
+            if not stored:
+                break
         return total
     finally:
         conn.close()
 
 
-async def transcribe_new() -> None:
-    """Buy transcripts for the voice messages that just arrived.
+async def read_new_media() -> None:
+    """Buy transcripts and descriptions for the media that just arrived.
 
     Called from the ingest path (api/ingest.py) when cached media turns out to be
-    audio. Best-effort and never raises into an otherwise-good ingest: A failed
-    Gemini call costs one message its transcript until the next run, not the
-    bytes we just stored.
+    audio or an image. Best-effort and never raises into an otherwise-good
+    ingest: A failed Gemini call costs one message its text until the next run,
+    not the bytes we just stored.
 
     Drops its trigger while a pass is in flight, exactly like push_new. Safe
     because the running pass re-checks before it ends, so the note that arrived
     mid-pass is still bought."""
-    global _transcribing
-    if _transcribing:
+    global _reading_media
+    if _reading_media:
         return
-    _transcribing = True
+    _reading_media = True
     try:
-        await asyncio.sleep(_TRANSCRIBE_COALESCE_S)
+        await asyncio.sleep(_MEDIA_COALESCE_S)
         spent_before = genai_usage.snapshot()
-        n = await asyncio.to_thread(_transcribe_sync)
+        n = await asyncio.to_thread(_read_media_sync)
+        genai_usage.log_report("read media (live)", since=spent_before)
         if n:
-            genai_usage.log_report("transcribe (live)", since=spent_before)
             # Wake the open page. The transcript lands in the DB long after the
             # response that triggered this went out, and nothing else would ask
             # again: Without this the reader stares at a player with no text.
@@ -1804,7 +1809,7 @@ async def transcribe_new() -> None:
     except Exception:
         logger.exception("live transcribe failed (ignored)")
     finally:
-        _transcribing = False
+        _reading_media = False
 
 
 # Seconds between SSE keepalive comments: Under the ~30-60s idle-timeout most
@@ -4323,7 +4328,7 @@ async def search_people(
 # Candidates each retriever brings to the merge, and the context a message found
 # only by its words, not yet in any indexed passage, is read with.
 _SEARCH_POOL = 100
-_SEARCH_VOICE = 10           # voice messages by words. Few, so weak matches stay few
+_SEARCH_MEDIA = 10           # voice messages by words, images too. Few weak matches
 _SEARCH_LOOSE_S = 3600
 _SEARCH_LOOSE_ROWS = 20
 
@@ -4424,24 +4429,32 @@ async def _ranked(db, q: str) -> tuple[list[_Key], dict[_Key, int]]:
             "SELECT rowid FROM messages_fts WHERE messages_fts MATCH ? "
             "ORDER BY rank LIMIT ?", (match, _SEARCH_POOL * 2)) as cur:
         fts_ids = [r[0] for r in await cur.fetchall()]
-    # Voice messages rank on their own: BM25 scores of two indexes don't compare.
+    # Voice messages and images rank on their own: BM25 scores of two indexes
+    # don't compare.
     async with db.execute(
             "SELECT rowid FROM voice_fts WHERE voice_fts MATCH ? "
-            "ORDER BY rank LIMIT ?", (match, _SEARCH_VOICE)) as cur:
+            "ORDER BY rank LIMIT ?", (match, _SEARCH_MEDIA)) as cur:
         voice_ids = [r[0] for r in await cur.fetchall()]
+    async with db.execute(
+            "SELECT rowid FROM image_fts WHERE image_fts MATCH ? "
+            "ORDER BY rank LIMIT ?", (match, _SEARCH_MEDIA)) as cur:
+        image_ids = [r[0] for r in await cur.fetchall()]
     by_words: list[_Key] = []
     by_voice: list[_Key] = []
+    by_image: list[_Key] = []
     best: dict[_Key, int] = {}                 # candidate -> its best msg_id
-    if fts_ids or voice_ids:
-        ph = ",".join("?" * len(fts_ids + voice_ids))
+    found = fts_ids + voice_ids + image_ids
+    if found:
+        ph = ",".join("?" * len(found))
         async with db.execute(
                 f"""SELECT m.msg_id, s.chunk_id FROM messages m
                     LEFT JOIN search_chunks s ON s.chat_id = m.chat_id
                      AND m.ts BETWEEN s.start_ts AND s.end_ts
                     WHERE m.msg_id IN ({ph}) AND m.is_meta = 0""",
-                fts_ids + voice_ids) as cur:
+                found) as cur:
             chunk_of = {r[0]: r[1] for r in await cur.fetchall()}
-        for ids, ranking in ((fts_ids, by_words), (voice_ids, by_voice)):
+        for ids, ranking in ((fts_ids, by_words), (voice_ids, by_voice),
+                             (image_ids, by_image)):
             for mid in ids:
                 if mid not in chunk_of:
                     continue
@@ -4464,7 +4477,7 @@ async def _ranked(db, q: str) -> tuple[list[_Key], dict[_Key, int]]:
         except Exception as e:
             logger.warning("search: query embedding failed: %s", str(e)[:120])
 
-    return search.rrf(by_words[:_SEARCH_POOL], by_voice, by_meaning), best
+    return search.rrf(by_words[:_SEARCH_POOL], by_voice, by_image, by_meaning), best
 
 
 async def _candidates(db, keys: list[_Key], best: dict[_Key, int]) -> list:

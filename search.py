@@ -25,16 +25,21 @@ from config import (
 
 TZ = ZoneInfo(THREAD_TZ)
 
-# What search reads of a message `m`: Its text, its caption, or for a voice
-# message the transcript. The summary leads, because the prompts and the
-# embedding cut a long message off after its first few hundred characters.
-BODY = ("COALESCE(NULLIF(TRIM(m.text), ''), NULLIF(TRIM(m.caption), ''), "
+# What search reads of a message `m`: Its text or caption, for an image also what
+# it shows, for a voice message the transcript. The summary leads, because the
+# prompts and the embedding cut a long message off after its first few hundred
+# characters.
+_TEXT = "COALESCE(NULLIF(TRIM(m.text), ''), NULLIF(TRIM(m.caption), ''))"
+_IMAGE = "'Image: ' || im.description || COALESCE(char(10) || im.text, '')"
+BODY = (f"COALESCE({_TEXT} || char(10) || {_IMAGE}, {_TEXT}, {_IMAGE}, "
         "COALESCE(vt.summary || char(10), '') || vt.text)")
-BODY_JOIN = "LEFT JOIN voice_transcripts vt ON vt.msg_id = m.msg_id"
+BODY_JOIN = ("LEFT JOIN voice_transcripts vt ON vt.msg_id = m.msg_id "
+             "LEFT JOIN image_descriptions im ON im.msg_id = m.msg_id")
 
 # A row is (msg_id, ts, from_me, sender, body). `body` is None for a message
-# with no text (media without a caption or transcript): It still belongs to its passage, so a
-# hit can open on it, but it adds nothing to what is embedded or read.
+# with no text (media without a caption, description or transcript). It still
+# belongs to its passage. A hit can open on it. It adds nothing to what is
+# embedded or read.
 Row = tuple[int, int, int, str | None, str | None]
 
 

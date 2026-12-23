@@ -849,6 +849,24 @@ CREATE TABLE IF NOT EXISTS voice_transcripts (
 CREATE INDEX IF NOT EXISTS idx_voice_transcripts_hash
   ON voice_transcripts(audio_sha256);
 
+-- ----------------------------------------------------------- image descriptions --
+-- What an image shows and the text on it (describe_images.py), so threading can
+-- place it and search can find it. The hash lets an image that was sent twice
+-- reuse its description.
+CREATE TABLE IF NOT EXISTS image_descriptions (
+  msg_id       INTEGER PRIMARY KEY REFERENCES messages(msg_id) ON DELETE CASCADE,
+  image_sha256 TEXT NOT NULL,
+  description  TEXT,                    -- NULL when failed is set
+  text         TEXT,                    -- NULL when the image has none, or when failed
+  failed       TEXT,                    -- the terminal reason, e.g. SAFETY
+  model        TEXT,
+  prompt_ver   TEXT,
+  created_at   TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_image_descriptions_hash
+  ON image_descriptions(image_sha256);
+
 -- ------------------------------------------------------------------ interests --
 -- Things the user tracks across the WHOLE archive, including the ~87% of messages
 -- that never get threaded (and so can never reach a topic). See
@@ -1017,4 +1035,27 @@ CREATE TRIGGER IF NOT EXISTS voice_fts_au AFTER UPDATE OF text, summary ON voice
   VALUES ('delete', old.msg_id, old.text, old.summary);
   INSERT INTO voice_fts(rowid, text, summary)
   VALUES (new.msg_id, new.text, new.summary);
+END;
+
+-- The same for image descriptions.
+CREATE VIRTUAL TABLE IF NOT EXISTS image_fts USING fts5(
+  description, text,
+  content='image_descriptions',
+  content_rowid='msg_id',
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS image_fts_ai AFTER INSERT ON image_descriptions BEGIN
+  INSERT INTO image_fts(rowid, description, text)
+  VALUES (new.msg_id, new.description, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS image_fts_ad AFTER DELETE ON image_descriptions BEGIN
+  INSERT INTO image_fts(image_fts, rowid, description, text)
+  VALUES ('delete', old.msg_id, old.description, old.text);
+END;
+CREATE TRIGGER IF NOT EXISTS image_fts_au AFTER UPDATE OF description, text ON image_descriptions BEGIN
+  INSERT INTO image_fts(image_fts, rowid, description, text)
+  VALUES ('delete', old.msg_id, old.description, old.text);
+  INSERT INTO image_fts(rowid, description, text)
+  VALUES (new.msg_id, new.description, new.text);
 END;

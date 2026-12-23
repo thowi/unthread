@@ -84,21 +84,21 @@ def _notify_changed(app, push: bool = True) -> None:
 
 
 # Strong references, for the same reason as _push_tasks above.
-_transcribe_tasks: set[asyncio.Task] = set()
+_read_media_tasks: set[asyncio.Task] = set()
 
 
-def _transcribe_new(request: Request) -> None:
-    """Buy a transcript for the voice message whose bytes just landed.
+def _read_new_media(request: Request) -> None:
+    """Have the voice message or image whose bytes just landed read by a model.
 
     Fire and forget like the push fan-out: The pass waits to coalesce a burst and
     then makes paid Gemini calls, and the upload's response must not wait for
     either. A no-op when it isn't wired (e.g. a bare TestClient)."""
-    transcribe_new = getattr(request.app.state, "transcribe_new", None)
-    if transcribe_new is None:
+    read_new_media = getattr(request.app.state, "read_new_media", None)
+    if read_new_media is None:
         return
-    task = asyncio.create_task(transcribe_new())
-    _transcribe_tasks.add(task)
-    task.add_done_callback(_transcribe_tasks.discard)
+    task = asyncio.create_task(read_new_media())
+    _read_media_tasks.add(task)
+    task.add_done_callback(_read_media_tasks.discard)
 
 
 # --------------------------------------------------------------------- auth --
@@ -963,9 +963,9 @@ async def ingest_wa_web_media(
         )
     logger.info("wa-web media: cached msg %s (%s, %d bytes)", msg_id, kind, nbytes)
     # The one point where both the message row and its bytes exist, so it is the
-    # only place a transcript can be bought the moment a voice note arrives.
-    if kind == "audio":
-        _transcribe_new(request)
+    # only place a voice note or an image can be read the moment it arrives.
+    if kind in ("audio", "image"):
+        _read_new_media(request)
     return WaWebMediaResult(status="stored", msg_id=msg_id, kind=kind, bytes=nbytes)
 
 
