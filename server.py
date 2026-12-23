@@ -74,16 +74,18 @@ from auth import (
 )
 from config import (
     ASK_EFFORT, ASK_MODEL, ASK_REWRITE_EFFORT, ASK_REWRITE_MODEL, AUTH_ENABLED,
-    BRIDGE_PAIR_URL, DB_BUSY_TIMEOUT_S, DEFAULT_DB, EMBED_DIM,
-    INTEREST_BUDGET_SEC, INTEREST_CIRCUIT_TRIP, INTEREST_FIRST_PASS,
-    INTEREST_PREVIEW, LABEL_RPM,
+    BRIDGE_PAIR_URL, DB_BUSY_TIMEOUT_S, DEFAULT_DB, DISENTANGLE_MODEL, EMBED_DIM,
+    EMBED_MODEL, IMAGE_MODEL, INTEREST_BUDGET_SEC, INTEREST_CIRCUIT_TRIP,
+    INTEREST_FIRST_PASS, INTEREST_MODEL, INTEREST_PREVIEW, LABEL_RPM,
     MEDIA_CACHE_DIR, MEDIA_MAX_AGE_DAYS, MEDIA_ROOT,
     SEARCH_QUERY_TASK, SEARCH_RERANK_MODEL, SEARCH_RERANK_N,
-    SEND_IMAGE_MAX_BYTES, SEND_OUTBOX_DIR, THREAD_QA_MODEL,
+    SEND_IMAGE_MAX_BYTES, SEND_OUTBOX_DIR, SUMMARY_MODEL, THREAD_QA_MODEL,
+    TRANSCRIBE_MODEL,
     check_auth_config,
 )
 import genai_json
 import genai_usage
+import llm_provider
 from genai_budget import RunBudget
 from rate_limit import RateLimiter
 
@@ -1066,7 +1068,7 @@ include_auth_routes(app)
 # Google wall and returns 503 until a token is configured.
 from api.ingest import (  # noqa: E402
     SEND_STALE_AFTER_S, WA_SEND_MAX_ATTEMPTS, bridge_status, drop_outbox_file,
-    llm_credits, router as ingest_router)
+    router as ingest_router)
 app.include_router(ingest_router)
 
 # The clustering whose labels suggest_interests.py turns into candidate
@@ -3163,7 +3165,6 @@ _qa_client = None
 
 def _ask_sync(prompt: str) -> str:
     global _qa_client
-    import llm_provider
     if _qa_client is None:
         _qa_client = llm_provider.make_client(THREAD_QA_MODEL)
     return llm_provider.generate_json(
@@ -4388,7 +4389,6 @@ def _embed_query(q: str) -> np.ndarray:
 
 def _rerank_sync(prompt: str):
     global _rerank_client
-    import llm_provider
     if _rerank_client is None:
         _rerank_client = llm_provider.make_client(SEARCH_RERANK_MODEL)
     return llm_provider.generate_json(
@@ -4575,7 +4575,6 @@ _ask_clients: dict[str, object] = {}
 
 
 def _ask_client(model: str):
-    import llm_provider
     if model not in _ask_clients:
         _ask_clients[model] = llm_provider.make_client(model)
     return _ask_clients[model]
@@ -4583,7 +4582,6 @@ def _ask_client(model: str):
 
 def _ask_llm_sync(model: str, effort: str, prompt: str, schema: dict,
                   max_output_tokens: int):
-    import llm_provider
     return llm_provider.generate_json(
         _ask_client(model), model, prompt, schema,
         max_output_tokens=max_output_tokens, temperature=0.0,
@@ -4591,7 +4589,6 @@ def _ask_llm_sync(model: str, effort: str, prompt: str, schema: dict,
 
 
 def _answer_stream_sync(prompt: str):
-    import llm_provider
     return llm_provider.stream_json(
         _ask_client(ASK_MODEL), ASK_MODEL, prompt, ask.ANSWER_SCHEMA,
         max_output_tokens=4000, effort=ASK_EFFORT or None)
@@ -4831,21 +4828,53 @@ async def pair_status() -> dict:
         return {"running": False}
 
 
+# What stops when a model's account is empty, in the words the app shows.
+_AI_FEATURES = (
+    ("Answers about all chats", ASK_MODEL),
+    ("Answers about a thread", THREAD_QA_MODEL),
+    ("Image descriptions", IMAGE_MODEL),
+    ("Interests", INTEREST_MODEL),
+    ("Search by meaning", EMBED_MODEL),
+    ("Smart ranking of search results", SEARCH_RERANK_MODEL),
+    ("Splitting busy days into threads", DISENTANGLE_MODEL),
+    ("Summaries", SUMMARY_MODEL),
+    ("Voice transcripts", TRANSCRIBE_MODEL),
+)
+
+
+class AiOutage(BaseModel):
+    features: list[str]
+    provider: str  # "anthropic" | "gemini" | "openai"
+    since: int     # unix seconds of the first refused call
+
+
+def _ai_outages() -> list[AiOutage]:
+    """The AI accounts without credits, and the features each one pauses."""
+    return [
+        AiOutage(
+            features=[name for name, model in _AI_FEATURES
+                      if llm_provider.provider_of(model) == provider],
+            provider=provider,
+            since=since,
+        )
+        for provider, since in sorted(llm_provider.out_of_credits_since.items())
+    ]
+
+
 class BridgeStatus(BaseModel):
+    ai_outages: list[AiOutage]  # not in ok
     ok: bool
     reason: Optional[str] = None  # "bridge" | "whatsapp", see bridge_status
     since: Optional[int] = None   # unix seconds of the last sign of life
-    # Since when the AI account has no credits, so summaries pause. Not in ok.
-    llm_out_of_credits_since: Optional[int] = None
 
 
 @app.get("/api/bridge/status", response_model=BridgeStatus, dependencies=_AUTH_DEPS)
 async def bridge_status_view() -> BridgeStatus:
     """Whether new WhatsApp messages can arrive and sends can go out. The app
-    shows an overlay while not ok, and a notice while summaries are paused."""
+    shows an overlay while not ok, and a notice per AI account without credits."""
     reason, since = bridge_status()
-    return BridgeStatus(ok=reason is None, reason=reason, since=since,
-                        llm_out_of_credits_since=llm_credits["out_since"])
+    return BridgeStatus(ai_outages=_ai_outages(), ok=reason is None,
+                        reason=reason, since=since)
 
 
 # Serve the built SPA last so /api/* wins. Only mounted once `npm run build` has

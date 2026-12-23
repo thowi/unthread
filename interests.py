@@ -37,6 +37,7 @@ import sys
 from collections import Counter
 
 import genai_usage
+import llm_provider
 from config import (
     DEFAULT_DB, GENAI_TIMEOUT_SEC, INTEREST_BUDGET_SEC, INTEREST_CIRCUIT_TRIP,
     INTEREST_JUDGE_BATCH, INTEREST_MAX_CANDIDATES, INTEREST_MAX_TERMS,
@@ -531,12 +532,13 @@ def _call_json(client, prompt: str, key: str, schema: dict, max_tokens: int):
     from google.genai import types
     for attempt in range(2):
         try:
-            resp = client.models.generate_content(
-                model=INTEREST_MODEL, contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json", response_schema=schema,
-                    max_output_tokens=max_tokens, temperature=0.1),
-            )
+            with llm_provider.credit_watch(INTEREST_MODEL):
+                resp = client.models.generate_content(
+                    model=INTEREST_MODEL, contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json", response_schema=schema,
+                        max_output_tokens=max_tokens, temperature=0.1),
+                )
             try:
                 genai_usage.record(INTEREST_MODEL, getattr(resp, "usage_metadata", None))
             except Exception:

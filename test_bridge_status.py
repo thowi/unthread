@@ -14,10 +14,11 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
+import genai_embed
 import llm_provider
 import server
 from api import ingest
-from llm_provider import OUT_OF_CREDITS_LOG
+from llm_provider import OUT_OF_CREDITS_LOG, out_of_credits_since
 
 TOKEN = "test-bridge-token"
 
@@ -28,6 +29,7 @@ class BridgeStatusTest(unittest.TestCase):
                         ingest.UNTHREAD_INGEST_TOKEN)
         ingest.UNTHREAD_INGEST_TOKEN = TOKEN
         self.addCleanup(ingest._bridge_seen.update, dict(ingest._bridge_seen))
+        self.addCleanup(out_of_credits_since.clear)
         self.client = TestClient(server.app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
@@ -43,8 +45,8 @@ class BridgeStatusTest(unittest.TestCase):
 
     def test_a_polling_connected_bridge_is_ok(self):
         self.poll(1)
-        self.assertEqual(self.status(), {"ok": True, "reason": None, "since": None,
-                                         "llm_out_of_credits_since": None})
+        self.assertEqual(self.status(), {"ai_outages": [], "ok": True, "reason": None,
+                                         "since": None})
 
     def test_silent_polls_mean_the_bridge_is_down(self):
         self.poll(1)
@@ -63,16 +65,34 @@ class BridgeStatusTest(unittest.TestCase):
         self.assertTrue(self.status()["ok"])
 
     def test_an_empty_ai_account_shows_until_a_call_goes_through(self):
-        self.addCleanup(ingest.llm_credits.update, dict(ingest.llm_credits))
-        ingest._note_llm_credits(f"x\nERROR {OUT_OF_CREDITS_LOG} (gpt)\n")
-        self.assertIsNotNone(self.status()["llm_out_of_credits_since"])
+        ingest._note_llm_credits(
+            "genai spend [x]: gpt-6-luna, 2 calls, 9 in + 9 out tok, ~$0.0001\n"
+            f"ERROR {OUT_OF_CREDITS_LOG} (gpt-6-luna)\n")
+        [out] = self.status()["ai_outages"]
+        self.assertEqual(out["provider"], "openai")
+        self.assertIn("Summaries", out["features"])
+        self.assertNotIn("Voice transcripts", out["features"])
         ingest._note_llm_credits("step summarize 10ms rc=0\n")   # no call made
-        self.assertIsNotNone(self.status()["llm_out_of_credits_since"])
-        ingest._note_llm_credits("INFO llm call gpt: 3.0s, 10 in, 5 out\n")
-        self.assertIsNone(self.status()["llm_out_of_credits_since"])
+        # Another account's call says nothing about this one.
+        ingest._note_llm_credits("genai spend [x]: gemini-embedding-001, 3 calls, 9 in")
+        self.assertEqual(self.status()["ai_outages"], [out])
+        ingest._note_llm_credits("genai spend [x]: gpt-6-luna, 1 calls, 9 in")
+        self.assertEqual(self.status()["ai_outages"], [])
 
 
 class OutOfCreditsTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(out_of_credits_since.clear)
+
+    def test_an_empty_google_account_stops_the_embedding_retries(self):
+        client = mock.Mock()
+        client.models.embed_content.side_effect = RuntimeError(
+            "402 Your prepayment credits are depleted.")
+        with self.assertRaises(llm_provider.OutOfCredits):
+            genai_embed._embed_batch(client, ["x"], mock.Mock())
+        self.assertEqual(client.models.embed_content.call_count, 1)
+        self.assertEqual(list(out_of_credits_since), ["gemini"])
+
     def test_no_credits_is_its_own_error(self):
         def empty(*_):
             raise RuntimeError("Error code: 429 - You have no credits remaining")

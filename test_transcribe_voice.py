@@ -18,9 +18,11 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from httpx import ASGITransport, AsyncClient
 
+import llm_provider
 import server
 import transcribe_voice as T
 
@@ -337,6 +339,18 @@ class CandidatesAndStoreTest(unittest.TestCase):
         conn.commit()
         self.assertEqual(T.candidates(conn, None, False, False, 0), [-602])
         self.assertEqual(set(T.candidates(conn, None, False, True, 0)), {-601, -602})
+        conn.close()
+
+    def test_an_empty_account_leaves_the_message_for_the_next_run(self):
+        self.addCleanup(llm_provider.out_of_credits_since.clear)
+        client = mock.Mock()
+        client.models.generate_content.side_effect = RuntimeError(
+            "402 Your prepayment credits are depleted.")
+        conn = _conn()
+        with mock.patch.object(T, "media_bytes", return_value=(b"x", "audio/ogg")), \
+                mock.patch.object(T.llm_provider, "make_client", return_value=client):
+            self.assertEqual(T.run(conn, [-601]), (0, 0))
+        self.assertIn(-601, T.candidates(conn, None, False, False, 0))
         conn.close()
 
     def test_the_cache_is_keyed_by_audio_not_by_message(self):

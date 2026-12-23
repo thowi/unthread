@@ -10,15 +10,21 @@ export interface Stats {
   in_scope_chats: number;
 }
 
+// An AI account without credits, and what stops until it is topped up.
+export interface AiOutage {
+  features: string[];
+  provider: "anthropic" | "gemini" | "openai";
+  since: number; // unix seconds
+}
+
 // Whether WhatsApp messages can flow (server.py /api/bridge/status). `reason`
 // says what broke: The bridge stopped polling, or it lost WhatsApp. `since` is
 // its last sign of life, unix seconds.
 export interface BridgeStatus {
+  ai_outages: AiOutage[];
   ok: boolean;
   reason: "bridge" | "whatsapp" | null;
   since: number | null;
-  // Since when the AI account has no credits, so new threads get no summary.
-  llm_out_of_credits_since: number | null;
 }
 
 // Badge counts for the view switcher: Chats is what the DEFAULT list shows

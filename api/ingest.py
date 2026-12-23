@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 import send_outbox
 import triage_sql
-from llm_provider import OUT_OF_CREDITS_LOG
+from llm_provider import OUT_OF_CREDITS_LOG, note_credits
 from db_write import write_tx
 
 from config import (
@@ -147,17 +147,20 @@ _STEP_RE = re.compile(r"^step (\S+) (\d+)ms rc=(\d+)$", re.M)
 _SLOW_STEP_RE = re.compile(
     rf"^.*(?:llm call |Retrying request|call failed|{OUT_OF_CREDITS_LOG}).*$", re.M)
 
-# Since when the pipeline's LLM calls find the API account empty, or None. On
-# 2026-11-18 summaries quietly stopped for hours over this. In memory, like
-# _bridge_seen: A restart forgets it until the next run hits it again.
-llm_credits = {"out_since": None}
+_NO_CREDITS_RE = re.compile(rf"{OUT_OF_CREDITS_LOG} \((\S+)\)")
+# genai_usage.log_report's line per model: Its calls went through.
+_SPEND_RE = re.compile(r"genai spend[^:\n]*: (\S+), \d+ calls")
 
 
 def _note_llm_credits(text: str) -> None:
-    if OUT_OF_CREDITS_LOG in text:
-        llm_credits["out_since"] = llm_credits["out_since"] or int(time.time())
-    elif "llm call " in text:      # a call went through
-        llm_credits["out_since"] = None
+    """Pass on what a pipeline run learned about the AI accounts.
+
+    Its calls run in another process, where the server can't see them."""
+    for model in _SPEND_RE.findall(text):
+        note_credits(model, ok=True)
+    # Last: A run that ran dry midway also reports the calls before that.
+    for model in _NO_CREDITS_RE.findall(text):
+        note_credits(model, ok=False)
 
 
 async def _run_pipeline(cmd: list[str]) -> tuple[int, str]:

@@ -16,6 +16,7 @@ import logging
 import time
 
 import genai_usage
+import llm_provider
 from config import (
     EMBED_DIM as DIM, EMBED_MODEL as MODEL, EMBED_TASK_TYPE as TASK_TYPE,
 )
@@ -32,20 +33,23 @@ def _embed_batch(client, texts: list[str], limiter: RateLimiter,
                  task_type: str = TASK_TYPE) -> list[list[float]]:
     """Call Gemini for one batch. Retries with backoff on transient errors
     (429 rate-limit, 503 overloaded). Honors the limiter on every attempt.
-    `task_type` defaults to the thread vectors' CLUSTERING."""
+    `task_type` defaults to the thread vectors' CLUSTERING.
+
+    Raises `OutOfCredits` at once if the account is empty."""
     from google.genai import types
 
     for attempt in range(_MAX_ATTEMPTS):
         limiter.wait()
         try:
-            result = client.models.embed_content(
-                model=MODEL,
-                contents=texts,
-                config=types.EmbedContentConfig(
-                    task_type=task_type,
-                    output_dimensionality=DIM,
-                ),
-            )
+            with llm_provider.credit_watch(MODEL):
+                result = client.models.embed_content(
+                    model=MODEL,
+                    contents=texts,
+                    config=types.EmbedContentConfig(
+                        task_type=task_type,
+                        output_dimensionality=DIM,
+                    ),
+                )
             # Account for spend. Embed responses usually omit usage_metadata, so
             # fall back to a ~chars/4 input-token estimate (embeddings bill input
             # only). Best-effort: Never let accounting break the embed path.
@@ -59,6 +63,8 @@ def _embed_batch(client, texts: list[str], limiter: RateLimiter,
             except Exception:
                 pass
             return [e.values for e in result.embeddings]
+        except llm_provider.OutOfCredits:
+            raise
         except Exception as e:
             msg = str(e)
             low = msg.lower()

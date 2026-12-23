@@ -17,6 +17,7 @@ import json
 import logging
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 from config import (
     GENAI_TIMEOUT_SEC, anthropic_api_key, anthropic_workspace_id, api_key,
@@ -98,8 +99,37 @@ class OutOfCredits(RuntimeError):
 
 # How each provider words it. api/ingest.py looks for OUT_OF_CREDITS_LOG.
 _NO_CREDIT_MARKERS = ("no credits remaining", "insufficient_quota",
-                      "credit balance is too low")
+                      "credit balance is too low", "credits are depleted")
 OUT_OF_CREDITS_LOG = "LLM account out of credits"
+
+# provider -> since when its account is empty, unix seconds. In memory: A
+# restart forgets it until the next call hits it again.
+out_of_credits_since: dict[str, int] = {}
+
+
+def note_credits(model: str, ok: bool) -> None:
+    """Record whether the account behind `model` could pay for a call."""
+    provider = provider_of(model)
+    if ok:
+        out_of_credits_since.pop(provider, None)
+    else:
+        out_of_credits_since.setdefault(provider, int(time.time()))
+
+
+@contextmanager
+def credit_watch(model: str) -> Iterator[None]:
+    """Wrap one paid call to `model`, to keep `out_of_credits_since` current.
+
+    Raises `OutOfCredits` if the call failed because the account is empty."""
+    try:
+        yield
+    except Exception as e:
+        if any(m in str(e).lower() for m in _NO_CREDIT_MARKERS):
+            logger.error("%s (%s)", OUT_OF_CREDITS_LOG, model)
+            note_credits(model, ok=False)
+            raise OutOfCredits(str(e)) from e
+        raise
+    note_credits(model, ok=True)
 
 
 def generate_json(client, model: str, prompt: str, schema: dict,
@@ -113,7 +143,7 @@ def generate_json(client, model: str, prompt: str, schema: dict,
     Gemini's thinking level ("minimal"…). None keeps the model's default.
     Anthropic ignores it."""
     provider = provider_of(model)
-    try:
+    with credit_watch(model):
         if provider == "openai":
             return _openai_json(client, model, prompt, schema, max_output_tokens,
                                 temperature, effort)
@@ -122,11 +152,6 @@ def generate_json(client, model: str, prompt: str, schema: dict,
                                    max_output_tokens, temperature)
         return _gemini_json(client, model, prompt, schema, max_output_tokens,
                             temperature, effort)
-    except Exception as e:
-        if any(m in str(e).lower() for m in _NO_CREDIT_MARKERS):
-            logger.error("%s (%s)", OUT_OF_CREDITS_LOG, model)
-            raise OutOfCredits(str(e)) from e
-        raise
 
 
 def stream_json(client, model: str, prompt: str, schema: dict,
@@ -138,7 +163,7 @@ def stream_json(client, model: str, prompt: str, schema: dict,
         yield json.dumps(generate_json(client, model, prompt, schema,
                                        max_output_tokens, 0.0, effort))
         return
-    with client.responses.stream(**_openai_args(
+    with credit_watch(model), client.responses.stream(**_openai_args(
             model, prompt, schema, max_output_tokens, effort)) as s:
         for ev in s:
             if ev.type == "response.output_text.delta":

@@ -197,16 +197,19 @@ def call_json(client, model, contents, schema, max_out, limiter, what):
     """One structured-JSON Gemini call, retried like the rest of the pipeline.
 
     Returns (data, None) on success, or (None, reason) when the model ended the
-    call in a way a retry cannot fix."""
+    call in a way a retry cannot fix.
+
+    Raises `OutOfCredits` if the account is empty."""
     from google.genai import types
     for attempt in range(4):
         limiter.wait()
         try:
-            resp = client.models.generate_content(
-                model=model, contents=contents,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json", response_schema=schema,
-                    max_output_tokens=max_out, temperature=0.0))
+            with llm_provider.credit_watch(model):
+                resp = client.models.generate_content(
+                    model=model, contents=contents,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json", response_schema=schema,
+                        max_output_tokens=max_out, temperature=0.0))
             try:
                 genai_usage.record(model, getattr(resp, "usage_metadata", None))
             except Exception:
@@ -216,6 +219,9 @@ def call_json(client, model, contents, schema, max_out, limiter, what):
                 return None, reason
             data = genai_json.loads_lenient(resp.text)
             return (data, None) if isinstance(data, dict) else (None, "MALFORMED")
+        except llm_provider.OutOfCredits:
+            # Not a verdict on the message: Left unstored, the next run retries it.
+            raise
         except Exception as e:
             low = str(e).lower()
             wait = 30 if ("429" in low or "quota" in low) else 2 ** attempt
@@ -252,6 +258,7 @@ def transcribe_one(client, audio: bytes, mime: str, limiter: RateLimiter) -> dic
                          limiter, "summarize")
     # A summary that fails is not worth failing the transcript over: The
     # transcript is the feature, the summary is a convenience on top of it.
+    # Except without credits: Stored now, it would never get its summary.
     if sdata:
         out["summary"] = "\n".join(_clean(sdata.get("points"))) or None
     return out
