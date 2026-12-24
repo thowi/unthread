@@ -110,6 +110,9 @@ class MessageOut(BaseModel):
     transcript_lang: str | None = None
     transcript_words: int = 0
     transcript_summary: str | None = None
+    # What an image shows and the text on it (describe_images.py), for its alt text.
+    image_description: str | None = None
+    image_text: str | None = None
 
 
 # ------------------------------------------------------------------- threads --

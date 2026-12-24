@@ -166,7 +166,7 @@ export function MessageBubble({
         {hasReply && (
           <QuoteBlock m={m} tint={mine ? "var(--ut-on-accent-soft)" : undefined} />
         )}
-        <MessageMedia m={m} caption={caption} />
+        <MessageMedia m={m} />
         {caption && (
           <Text
             component="div" mt={m.is_media ? 6 : 0}

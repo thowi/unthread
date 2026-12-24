@@ -2751,6 +2751,8 @@ def _message_out(r, media_cutoff: int) -> MessageOut:
         transcript_lang=r["transcript_lang"],
         transcript_words=r["transcript_words"] or 0,
         transcript_summary=r["transcript_summary"],
+        image_description=r["image_description"],
+        image_text=r["image_text"],
     )
 
 
@@ -2843,13 +2845,15 @@ _MSG_SELECT = f"""
            -- rather than a toggle that opens onto empty.
            vt.text AS transcript, vt.lang AS transcript_lang,
            COALESCE(vt.n_words, 0) AS transcript_words,
-           vt.summary AS transcript_summary
+           vt.summary AS transcript_summary,
+           im.description AS image_description, im.text AS image_text
     FROM messages m
     JOIN chats c ON c.chat_id = m.chat_id
     {_sender_joins()}
     LEFT JOIN media_cache mc ON mc.msg_id = m.msg_id
     LEFT JOIN saved_messages sv ON sv.msg_id = m.msg_id
     LEFT JOIN voice_transcripts vt ON vt.msg_id = m.msg_id
+    LEFT JOIN image_descriptions im ON im.msg_id = m.msg_id
     -- Resolve the reply target via a scalar subquery: (chat_id, key_id) is 1:1
     -- for modern messages, but a pre-2016 reused-id artifact means a plain join
     -- could fan out: Pick the earliest match deterministically instead.

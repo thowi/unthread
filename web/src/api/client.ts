@@ -113,6 +113,10 @@ export interface MessageOut {
   transcript_lang?: string | null;
   transcript_words?: number;
   transcript_summary?: string | null;
+  // What an image shows and the text on it (describe_images.py). Null when it
+  // has not been described.
+  image_description?: string | null;
+  image_text?: string | null;
   // Client-only, like the "pending" status above: an object URL for a picture
   // pasted into the composer and not yet round-tripped through WhatsApp. The
   // server has no bytes to serve for it yet, so the optimistic bubble shows the

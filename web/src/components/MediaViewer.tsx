@@ -8,7 +8,7 @@ import {
   IconChevronLeft, IconChevronRight, IconX,
 } from "@tabler/icons-react";
 import { cleanBody, MessageOut } from "../api/client";
-import { mediaSrc, mediaState } from "../lib/media";
+import { imageAlt, mediaSrc, mediaState } from "../lib/media";
 
 // A full-screen media lightbox shared by every message list (thread, chat, saved).
 // Click a photo/video, or press Enter on one with the keyboard cursor (see
@@ -29,7 +29,7 @@ const SNAP_MS = 180;
 const CLICK_AFTER_SWIPE_MS = 400; // a swipe's trailing click, not a tap
 
 type Kind = "image" | "video";
-type MediaItem = { msgId: number; url: string; kind: Kind; caption: string };
+type MediaItem = { msgId: number; url: string; kind: Kind; alt: string; caption: string };
 
 type Ctx = { open: (msgId: number) => void; has: (msgId: number) => boolean };
 const MediaViewerCtx = createContext<Ctx>({ open: () => {}, has: () => false });
@@ -60,7 +60,7 @@ export function MediaViewerProvider({
       if (kind) {
         out.push({
           msgId: m.msg_id, url: mediaSrc(m), kind,
-          caption: cleanBody(m.body),
+          alt: imageAlt(m), caption: cleanBody(m.body),
         });
       }
     }
@@ -202,7 +202,7 @@ export function MediaViewerProvider({
                 <img
                   key={cur.msgId}
                   src={cur.url}
-                  alt={cur.caption || "image"}
+                  alt={cur.alt}
                   style={{ maxWidth: "94vw", maxHeight: "94vh", objectFit: "contain" }}
                 />
               ) : (

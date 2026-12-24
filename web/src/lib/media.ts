@@ -1,4 +1,4 @@
-import { api, type MessageOut } from "../api/client";
+import { api, cleanBody, type MessageOut } from "../api/client";
 
 export type MediaKind = "image" | "video" | "audio" | "file";
 
@@ -37,6 +37,15 @@ export function mediaState(m: MessageOut): MediaState {
  *  this browser (its msg_id is a placeholder the server would 404 on). */
 export function mediaSrc(m: MessageOut): string {
   return m.local_url ?? api.mediaUrl(m.msg_id);
+}
+
+/** An image's alt text: What it shows and the text on it. The caption stands in
+ *  for an image that has no description. */
+export function imageAlt(m: MessageOut): string {
+  if (!m.image_description) return cleanBody(m.body) || "image";
+  return m.image_text
+    ? `${m.image_description}\nText: ${m.image_text}`
+    : m.image_description;
 }
 
 /** Start or stop the voice message `msgId`, and say whether there was one to

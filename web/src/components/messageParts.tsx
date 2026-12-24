@@ -12,7 +12,7 @@ import {
 import { useState } from "react";
 import { canEdit, MessageOut, ReactionActor } from "../api/client";
 import { useText } from "../lib/contacts";
-import { mediaSrc, mediaState } from "../lib/media";
+import { imageAlt, mediaSrc, mediaState } from "../lib/media";
 import { useMediaViewer } from "./MediaViewer";
 
 // The parts of a message that don't depend on how it's framed: its quote, its
@@ -154,7 +154,7 @@ export function QuoteBlock({ m, tint }: { m: MessageOut; tint?: string }) {
 
 /** A message's attachment: The picture/video/player/link, or the placeholder
  *  that says why there is nothing to show. Renders nothing for a text message. */
-export function MessageMedia({ m, caption }: { m: MessageOut; caption?: string }) {
+export function MessageMedia({ m }: { m: MessageOut }) {
   const viewer = useMediaViewer();
   const url = mediaSrc(m);
   const mime = m.mime ?? "";
@@ -194,7 +194,7 @@ export function MessageMedia({ m, caption }: { m: MessageOut; caption?: string }
         >
           <Image
             src={url}
-            alt={caption || "image"}
+            alt={imageAlt(m)}
             fit="contain"
             maw={480}
             mah={360}

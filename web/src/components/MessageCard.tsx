@@ -102,7 +102,7 @@ export function MessageCard({
 
       {hasReply && <QuoteBlock m={m} />}
 
-      <MessageMedia m={m} caption={caption} />
+      <MessageMedia m={m} />
 
       {caption && (
         <Text
