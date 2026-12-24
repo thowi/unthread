@@ -876,6 +876,7 @@ async def ingest_wa_web_media(
     x_wa_from_me: Optional[str] = Header(default=None),
     x_wa_key_id: Optional[str] = Header(default=None),
     x_wa_mime: Optional[str] = Header(default=None),
+    x_wa_replace: Optional[str] = Header(default=None),
 ) -> WaWebMediaResult:
     """Attach decrypted media bytes for one WhatsApp Web message to its preview cache.
 
@@ -897,7 +898,8 @@ async def ingest_wa_web_media(
       path: Every attachment kind is accepted, so size is the only limit.
     - **Type** a mime is required → 415 without one. image/audio/video/document are
       all cached, each the way the phone path caches it.
-    - **Idempotent** an existing cache row whose file is present → ``skipped``.
+    - **Idempotent** an existing cache row whose file is present → ``skipped``,
+      unless ``X-Wa-Replace: 1`` marks the bytes as a better version (an HD photo).
     - **Ordering** the message must already be ingested (sync first) → 404 otherwise,
       so the extension retries after its next sync commit.
     """
@@ -927,7 +929,8 @@ async def ingest_wa_web_media(
     async with db.execute(
         "SELECT rel_path, bytes FROM media_cache WHERE msg_id=?", (msg_id,)) as cur:
         existing = await cur.fetchone()
-    if existing is not None and (MEDIA_CACHE_DIR / existing["rel_path"]).is_file():
+    replace = x_wa_replace == "1"
+    if not replace and existing is not None and (MEDIA_CACHE_DIR / existing["rel_path"]).is_file():
         async for _ in request.stream():
             pass
         return WaWebMediaResult(status="skipped", msg_id=msg_id, kind=kind,

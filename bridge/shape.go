@@ -561,6 +561,64 @@ func unknownFields(m *waE2E.Message) []string {
 	return names
 }
 
+// mediaCopy describes a message that repeats the media of an earlier message, its
+// parent. WhatsApp sends a photo in standard quality first and the HD copy as a
+// second message. The clip of a live photo and a better video follow the same way.
+type mediaCopy struct {
+	parentID string
+	// isImage: A better version of the parent's photo, not a clip or a video.
+	isImage bool
+}
+
+// mediaCopyOf reads the link from a copy to its parent. It returns nil for every
+// other message, album pictures included. Call it before unwrapUnknown, which
+// drops the outer message. Feedback #41 (2026-12-24): Each copy showed as its own
+// message.
+func mediaCopyOf(m *waE2E.Message) *mediaCopy {
+	inner := m
+	if child := m.GetAssociatedChildMessage().GetMessage(); child != nil {
+		inner = child
+	}
+	assoc := m.GetMessageContextInfo().GetMessageAssociation()
+	if assoc == nil {
+		assoc = inner.GetMessageContextInfo().GetMessageAssociation()
+	}
+	// History sync can lack the association. The paired type then still marks a copy.
+	paired := inner.GetImageMessage().GetContextInfo().GetPairedMediaType()
+	if v := videoOf(inner); v != nil {
+		paired = v.GetContextInfo().GetPairedMediaType()
+	}
+	if !copyAssociations[assoc.GetAssociationType()] && !copyPairedTypes[paired] {
+		return nil
+	}
+	return &mediaCopy{
+		parentID: assoc.GetParentMessageKey().GetID(),
+		isImage:  inner.GetImageMessage() != nil,
+	}
+}
+
+var copyAssociations = map[waE2E.MessageAssociation_AssociationType]bool{
+	waE2E.MessageAssociation_AV1_VIDEO_DUAL_UPLOAD:         true,
+	waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD:          true,
+	waE2E.MessageAssociation_HD_VIDEO_DUAL_UPLOAD:          true,
+	waE2E.MessageAssociation_HEVC_VIDEO_DUAL_UPLOAD:        true,
+	waE2E.MessageAssociation_MOTION_PHOTO:                  true,
+	waE2E.MessageAssociation_ORIGINAL_IMAGE_DUAL_UPLOAD:    true,
+	waE2E.MessageAssociation_ORIGINAL_VIDEO_DUAL_UPLOAD:    true,
+	waE2E.MessageAssociation_STREAMED_HD_VIDEO_DUAL_UPLOAD: true,
+}
+
+var copyPairedTypes = map[waE2E.ContextInfo_PairedMediaType]bool{
+	waE2E.ContextInfo_AV1_VIDEO_CHILD:      true,
+	waE2E.ContextInfo_HD_IMAGE_CHILD:       true,
+	waE2E.ContextInfo_HD_VIDEO_CHILD:       true,
+	waE2E.ContextInfo_HEVC_VIDEO_CHILD:     true,
+	waE2E.ContextInfo_MOTION_PHOTO_CHILD:   true,
+	waE2E.ContextInfo_ORIGINAL_IMAGE_CHILD: true,
+	waE2E.ContextInfo_ORIGINAL_VIDEO_CHILD: true,
+	waE2E.ContextInfo_STREAMED_VIDEO_CHILD: true,
+}
+
 // unwrapUnknown returns the inner message of a wrapper whatsmeow does not unwrap
 // (its sub-message has a `message` field), when classify knows that inner one.
 // Otherwise it returns m.

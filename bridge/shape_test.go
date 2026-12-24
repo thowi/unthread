@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -408,6 +410,70 @@ func TestUnwrapUnknownWrapper(t *testing.T) {
 	plain := &waE2E.Message{Conversation: proto.String("hey")}
 	if unwrapUnknown(plain) != plain {
 		t.Error("a known message must pass through unchanged")
+	}
+}
+
+func TestMediaCopyOf(t *testing.T) {
+	assoc := func(typ waE2E.MessageAssociation_AssociationType) *waE2E.MessageContextInfo {
+		return &waE2E.MessageContextInfo{MessageAssociation: &waE2E.MessageAssociation{
+			AssociationType: typ.Enum(), ParentMessageKey: &waCommon.MessageKey{ID: proto.String("PARENT")}}}
+	}
+	wrap := func(info *waE2E.MessageContextInfo, inner *waE2E.Message) *waE2E.Message {
+		return &waE2E.Message{MessageContextInfo: info,
+			AssociatedChildMessage: &waE2E.FutureProofMessage{Message: inner}}
+	}
+	photo := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}}
+	clip := &waE2E.Message{VideoMessage: &waE2E.VideoMessage{}}
+	voice := &waE2E.Message{AudioMessage: &waE2E.AudioMessage{PTT: proto.Bool(true)}}
+
+	hd := wrap(assoc(waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD), photo)
+	if c := mediaCopyOf(hd); c == nil || c.parentID != "PARENT" || !c.isImage {
+		t.Errorf("HD photo = %+v, want an image copy of PARENT", c)
+	}
+	motion := wrap(assoc(waE2E.MessageAssociation_MOTION_PHOTO), clip)
+	if c := mediaCopyOf(motion); c == nil || c.isImage {
+		t.Errorf("live photo clip = %+v, want a copy that is no image", c)
+	}
+	paired := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{ContextInfo: &waE2E.ContextInfo{
+		PairedMediaType: waE2E.ContextInfo_HD_IMAGE_CHILD.Enum()}}}
+	if mediaCopyOf(wrap(nil, paired)) == nil {
+		t.Error("a paired type alone must mark a copy")
+	}
+	first := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{ContextInfo: &waE2E.ContextInfo{
+		PairedMediaType: waE2E.ContextInfo_SD_IMAGE_PARENT.Enum()}}}
+	album := &waE2E.Message{ImageMessage: photo.ImageMessage,
+		MessageContextInfo: assoc(waE2E.MessageAssociation_MEDIA_ALBUM)}
+	for _, m := range []*waE2E.Message{photo, first, album, wrap(nil, voice)} {
+		if c := mediaCopyOf(m); c != nil {
+			t.Errorf("mediaCopyOf(%v) = %+v, want nil", m, c)
+		}
+	}
+}
+
+// The HD copy brings bytes for the first photo and no message of its own.
+func TestHandleMessageMediaCopy(t *testing.T) {
+	event := func(typ waE2E.MessageAssociation_AssociationType, inner *waE2E.Message) *events.Message {
+		return &events.Message{
+			Info: types.MessageInfo{ID: "CHILD", MessageSource: types.MessageSource{
+				Chat: types.NewJID("41000000000", types.DefaultUserServer)}},
+			Message: &waE2E.Message{
+				MessageContextInfo: &waE2E.MessageContextInfo{MessageAssociation: &waE2E.MessageAssociation{
+					AssociationType: typ.Enum(), ParentMessageKey: &waCommon.MessageKey{ID: proto.String("PARENT")}}},
+				AssociatedChildMessage: &waE2E.FutureProofMessage{Message: inner}}}
+	}
+	msgCh, mediaCh := make(chan bufMsg, 2), make(chan mediaJob, 2)
+	handleMessage(context.Background(), msgCh, nil, mediaCh, event(
+		waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}}))
+	if len(msgCh) != 0 || len(mediaCh) != 1 {
+		t.Fatalf("HD photo: %d messages and %d media jobs, want 0 and 1", len(msgCh), len(mediaCh))
+	}
+	if j := <-mediaCh; j.keyID != "PARENT" || !j.replace {
+		t.Errorf("job = %+v, want a replacement for PARENT", j)
+	}
+	handleMessage(context.Background(), msgCh, nil, mediaCh, event(
+		waE2E.MessageAssociation_MOTION_PHOTO, &waE2E.Message{VideoMessage: &waE2E.VideoMessage{}}))
+	if len(msgCh) != 0 || len(mediaCh) != 0 {
+		t.Errorf("live photo clip: %d messages and %d media jobs, want none", len(msgCh), len(mediaCh))
 	}
 }
 

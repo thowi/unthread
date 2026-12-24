@@ -356,6 +356,45 @@ def _drop_placeholders(conn: sqlite3.Connection, field: str) -> int:
     return len(ids)
 
 
+# When the bridge stored WhatsApp's media copies as messages: From the change that
+# opened wrapped messages (2026-11-16) to the fix (2026-12-26 at the latest).
+_MEDIA_COPIES = ("2026-11-16", "2026-12-26")
+
+
+def _merge_media_copies(conn: sqlite3.Connection) -> int:
+    """Delete the HD copies and live-photo clips that were stored as their own
+    messages (feedback #41). The first photo stays and takes over the HD bytes.
+
+    The link to the first photo was never stored. An equal caption within 5
+    seconds stands in for it: WhatsApp repeats the caption on a copy, but not on
+    the pictures of an album. Copies without a caption look like an album and
+    stay."""
+    pairs = conn.execute(
+        """SELECT a.msg_id, b.msg_id, a.media_kind = 'image' AND b.media_kind = 'image'
+           FROM messages a JOIN messages b
+             ON b.chat_id = a.chat_id AND b.from_me = a.from_me
+            AND b.sender_jid IS a.sender_jid AND b.caption = a.caption
+            AND ((b.media_kind = a.media_kind AND b.ts BETWEEN a.ts AND a.ts + 5
+                  -- Live ids count down, so the later one is smaller.
+                  AND (b.ts > a.ts OR b.msg_id < a.msg_id))
+                 OR (a.media_kind = 'image' AND b.media_kind = 'video'
+                     AND b.ts BETWEEN a.ts - 5 AND a.ts + 5))
+           WHERE a.source = 'wa-web' AND b.source = 'wa-web'
+             AND a.media_kind IN ('image', 'video') AND TRIM(a.caption) <> ''
+             AND a.ts BETWEEN strftime('%s', ?) AND strftime('%s', ?)
+           ORDER BY b.ts""", _MEDIA_COPIES).fetchall()
+    copies = {copy for _first, copy, _hd in pairs}
+    for first, copy, is_hd in pairs:
+        if is_hd and first not in copies and conn.execute(
+                "SELECT 1 FROM media_cache WHERE msg_id = ?", (copy,)).fetchone():
+            conn.execute("DELETE FROM media_cache WHERE msg_id = ?", (first,))
+            conn.execute("UPDATE media_cache SET msg_id = ? WHERE msg_id = ?", (first, copy))
+    ids = [(c,) for c in copies]
+    conn.executemany("DELETE FROM reactions WHERE msg_id = ?", ids)
+    conn.executemany("DELETE FROM messages WHERE msg_id = ?", ids)
+    return len(ids)
+
+
 def _sweep_threads(conn: sqlite3.Connection) -> tuple[int, int]:
     """Undo the threading of messages that turned out to be system events, then
     drop the threads left holding nothing. Returns (detached, deleted).
@@ -539,6 +578,7 @@ def main() -> int:
     reclassified = _reclassify(conn)
     albums = _drop_placeholders(conn, "albumMessage")
     secrets = _drop_placeholders(conn, "secretEncryptedMessage")
+    copies = _merge_media_copies(conn)
     detached, swept = _sweep_threads(conn)
     conn.commit()
 
@@ -606,6 +646,7 @@ def main() -> int:
     print(f"  reclassified: {reclassified} message(s)")
     print(f"  album placeholders dropped: {albums}")
     print(f"  secret edit placeholders dropped: {secrets}")
+    print(f"  media copies merged: {copies}")
     print(f"  unthreaded system messages: {detached}; empty threads swept: {swept}")
     print(f"  write-back re-fires suppressed: {t_ledger} chat(s)")
     print(f"  write-back un-parked (app-state desync): {t_unparked} action(s)")

@@ -392,7 +392,7 @@ func (s *Sender) putSentMedia(ctx context.Context, a sendAction, chatJID types.J
 	chatID := normalizeChatID(chatJID.ToNonAD().String())
 	for attempt := 0; attempt < 3; attempt++ {
 		status, err := putMedia(ctx, s.http, s.cfg, chatID, true, string(resp.ID),
-			a.MediaMime, raw)
+			a.MediaMime, false, raw)
 		if err == nil {
 			return
 		}

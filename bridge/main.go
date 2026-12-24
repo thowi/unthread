@@ -398,12 +398,24 @@ func handleMessage(ctx context.Context, msgCh chan<- bufMsg, reactCh chan<- Reac
 	// content, so route it to the reactions buffer and stop (shapeMessage would
 	// skip it anyway).
 	msg := unwrapUnknown(e.Message)
+	dup := mediaCopyOf(e.Message)
+	if dup != nil && (!dup.isImage || dup.parentID == "") {
+		return // the parent already shows it
+	}
 	if r, ok := shapeReaction(e.Info, msg); ok {
 		send(ctx, reactCh, r)
 		return
 	}
 	chatID, out, ok := shapeMessage(e.Info, msg)
 	if !ok {
+		return
+	}
+	if dup != nil {
+		// Better bytes for the parent's photo, no message of its own.
+		out.KeyID = dup.parentID
+		if mediaCh != nil {
+			enqueueMedia(mediaCh, chatID, out, msg, true)
+		}
 		return
 	}
 	// Received-now: The live path is the only one that knows this. History sync
@@ -413,7 +425,7 @@ func handleMessage(ctx context.Context, msgCh chan<- bufMsg, reactCh chan<- Reac
 	out.ReceivedTimestamp = &now
 	send(ctx, msgCh, bufMsg{chatID: chatID, isGroup: e.Info.IsGroup, msg: out})
 	if mediaCh != nil && out.Media {
-		enqueueMedia(mediaCh, chatID, out, msg)
+		enqueueMedia(mediaCh, chatID, out, msg, false)
 	}
 }
 
@@ -500,7 +512,8 @@ func handleHistorySync(ctx context.Context, client *whatsmeow.Client, msgCh chan
 		}
 		for _, hmsg := range conv.GetMessages() {
 			parsed, err := client.ParseWebMessage(jid, hmsg.GetMessage())
-			if err != nil || parsed.Message == nil || !openSecret(ctx, client, parsed) {
+			if err != nil || parsed.Message == nil || !openSecret(ctx, client, parsed) ||
+				mediaCopyOf(parsed.Message) != nil {
 				continue
 			}
 			chatID, out, ok := shapeMessage(parsed.Info, parsed.Message)

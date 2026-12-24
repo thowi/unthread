@@ -39,7 +39,9 @@ type mediaJob struct {
 	keyID  string
 	mime   string
 	size   uint64
-	dl     whatsmeow.DownloadableMessage
+	// replace: Overwrite bytes the server already has (an HD copy of a photo).
+	replace bool
+	dl      whatsmeow.DownloadableMessage
 }
 
 // downloadableMedia returns the downloadable sub-message for every kind the
@@ -70,12 +72,12 @@ func downloadableMedia(m *waE2E.Message) (dl whatsmeow.DownloadableMessage, mime
 // enqueueMedia queues a live media message for download+upload, if it is a
 // server-previewable kind. Non-blocking: A full queue is dropped (the phone
 // backfill still covers that message) so a media backlog never stalls capture.
-func enqueueMedia(mediaCh chan<- mediaJob, chatID string, out OutMsg, msg *waE2E.Message) {
+func enqueueMedia(mediaCh chan<- mediaJob, chatID string, out OutMsg, msg *waE2E.Message, replace bool) {
 	dl, mime, size := downloadableMedia(msg)
 	if dl == nil {
 		return
 	}
-	job := mediaJob{chatID: chatID, fromMe: out.FromMe, keyID: out.KeyID, mime: mime, size: size, dl: dl}
+	job := mediaJob{chatID: chatID, fromMe: out.FromMe, keyID: out.KeyID, mime: mime, size: size, replace: replace, dl: dl}
 	select {
 	case mediaCh <- job:
 	default:
@@ -247,7 +249,7 @@ func (w *mediaWorker) upload(ctx context.Context, j mediaJob, data []byte) {
 // put streams the decrypted bytes to the server's media endpoint, tagged with the
 // message identity in X-Wa-* headers (chat_id already normalized upstream).
 func (w *mediaWorker) put(ctx context.Context, j mediaJob, data []byte) (int, error) {
-	return putMedia(ctx, w.http, w.cfg, j.chatID, j.fromMe, j.keyID, j.mime, data)
+	return putMedia(ctx, w.http, w.cfg, j.chatID, j.fromMe, j.keyID, j.mime, j.replace, data)
 }
 
 // putMedia is the raw PUT, shared with the send path: An image WE sent has to
@@ -255,7 +257,7 @@ func (w *mediaWorker) put(ctx context.Context, j mediaJob, data []byte) (int, er
 // rather than as something to download (send.go). Same endpoint, same identity
 // headers, so a picture sent from the app is cached exactly like one received.
 func putMedia(ctx context.Context, hc *http.Client, cfg *Config, chatID string,
-	fromMe bool, keyID, mime string, data []byte) (int, error) {
+	fromMe bool, keyID, mime string, replace bool, data []byte) (int, error) {
 	url := strings.TrimRight(cfg.BaseURL, "/") + "/api/ingest/wa-web/media"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(data))
 	if err != nil {
@@ -267,6 +269,7 @@ func putMedia(ctx context.Context, hc *http.Client, cfg *Config, chatID string,
 	req.Header.Set("X-Wa-From-Me", boolStr(fromMe))
 	req.Header.Set("X-Wa-Key-Id", keyID)
 	req.Header.Set("X-Wa-Mime", mime)
+	req.Header.Set("X-Wa-Replace", boolStr(replace))
 
 	resp, err := hc.Do(req)
 	if err != nil {
