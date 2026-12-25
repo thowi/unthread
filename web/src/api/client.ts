@@ -122,6 +122,8 @@ export interface MessageOut {
   // server has no bytes to serve for it yet, so the optimistic bubble shows the
   // ones already in the browser (lib/media.mediaSrc).
   local_url?: string;
+  // Client-only: Why a "failed" send was refused, in the server's words.
+  send_error?: string;
 }
 
 export type MessageStatus = "pending" | "failed" | "sent" | "delivered" | "read";

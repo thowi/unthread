@@ -48,7 +48,8 @@ type Props = {
 };
 
 // Under a failed send: What happened, and the two ways on.
-function FailedLine({ onRetry, onDelete }: {
+function FailedLine({ error, onRetry, onDelete }: {
+  error?: string;
   onRetry?: () => void;
   onDelete?: () => void;
 }) {
@@ -59,7 +60,9 @@ function FailedLine({ onRetry, onDelete }: {
   };
   return (
     <Group gap={6} wrap="nowrap" mt={4} mx={4}>
-      <Text span c="red" fz={12} fw={600}>Not sent</Text>
+      <Text span c="red" fz={12} fw={600}>
+        {error ? `Not sent: ${error}` : "Not sent"}
+      </Text>
       <Text span c="dimmed" fz={12}>·</Text>
       <Anchor component="button" type="button" fz={12} fw={600} onClick={act(onRetry)}>
         Retry
@@ -225,7 +228,9 @@ export function MessageBubble({
           ))}
         </Group>
       )}
-      {m.status === "failed" && <FailedLine onRetry={onRetry} onDelete={onDelete} />}
+      {m.status === "failed" && (
+        <FailedLine error={m.send_error} onRetry={onRetry} onDelete={onDelete} />
+      )}
     </div>
   );
 }

@@ -248,6 +248,11 @@ is in the box as its caption. A thumbnail sits above the input with an × to tak
 it back, and Esc takes back the last one. Drag-and-drop onto the box works too.
 `image/jpeg|png|webp|gif`, 8 MB each (`SEND_IMAGE_MAX_BYTES`).
 
+A copied photo reaches the paste as a PNG, several times the size of its JPEG.
+The browser saves a picture over the limit as a JPEG before the upload
+(`web/src/lib/shrinkImage.ts`). GIFs are left alone, to keep their animation. A
+refused send shows the server's reason on its bubble.
+
 Pasting a second picture ADDS it, up to `MAX_ATTACHMENTS` (10). It used to
 replace the first, which read as a paste that had silently failed (feedback #6).
 There is no album on this road, so each picture is its own message: The caption

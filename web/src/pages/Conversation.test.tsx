@@ -56,7 +56,8 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
     mediaIds.push(String((init?.body as FormData).get("action_id")));
     const status = mediaStatus.pop() ?? 200;
     return Promise.resolve(status === 200
-      ? Response.json({ status: "pending" }) : new Response(null, { status }));
+      ? Response.json({ status: "pending" })
+      : Response.json({ detail: "image over 8 MB" }, { status }));
   }
   if (url.pathname.endsWith("/send")) {
     sendBodies.push(JSON.parse(String(init?.body)));
@@ -176,9 +177,9 @@ describe("a send the server refuses", () => {
   it("stays as a failed bubble, and each one stays its own", async () => {
     await openChat();
     type("first");
-    await screen.findByText("Not sent");
+    await screen.findByText(/^Not sent/);
     type("second");
-    await waitFor(() => expect(screen.getAllByText("Not sent")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText(/^Not sent/)).toHaveLength(2));
     const bodies = screen.getAllByText(/^(first|second)$/).map((e) => e.textContent);
     expect(bodies).toEqual(["first", "second"]);
   });
@@ -186,10 +187,10 @@ describe("a send the server refuses", () => {
   it("retries under the same action_id", async () => {
     await openChat();
     type("hello");
-    await screen.findByText("Not sent");
+    await screen.findByText(/^Not sent/);
     sendStatus.code = 200;
     fireEvent.click(screen.getByText("Retry"));
-    await waitFor(() => expect(screen.queryByText("Not sent")).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/^Not sent/)).toBeNull());
     expect(screen.getByText("hello")).toBeTruthy();
     expect(sendBodies.map((b) => b.action_id)).toEqual(
       [sendBodies[0].action_id, sendBodies[0].action_id]);
@@ -205,12 +206,13 @@ describe("a send the server refuses", () => {
     const files = ["a.png", "b.png"].map((n) => new File(["x"], n, { type: "image/png" }));
     fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { files } });
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-    await waitFor(() => expect(screen.getAllByText("Not sent")).toHaveLength(1));
-    const failed = screen.getByText("Not sent").parentElement!.parentElement!;
+    await waitFor(() => expect(screen.getAllByText(/^Not sent/)).toHaveLength(1));
+    const failed = screen.getByText(/^Not sent/).parentElement!.parentElement!;
     expect(failed.querySelector("img")?.getAttribute("src")).toBe("blob:b.png");
+    expect(failed.textContent).toContain("Not sent: image over 8 MB");
 
     fireEvent.click(screen.getByText("Retry"));
-    await waitFor(() => expect(screen.queryByText("Not sent")).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/^Not sent/)).toBeNull());
     expect(mediaIds).toEqual([mediaIds[0], mediaIds[1], mediaIds[1]]);
     expect(mediaIds[0]).not.toBe(mediaIds[1]);
   });
@@ -218,11 +220,11 @@ describe("a send the server refuses", () => {
   it("outlives a reload, until deleted", async () => {
     await openChat();
     type("keep me");
-    await screen.findByText("Not sent");
+    await screen.findByText(/^Not sent/);
     cleanup();
 
     await openChat();
-    await screen.findByText("Not sent");
+    await screen.findByText(/^Not sent/);
     expect(screen.getByText("keep me")).toBeTruthy();
     fireEvent.click(screen.getByText("Delete"));
     await waitFor(() => expect(screen.queryByText("keep me")).toBeNull());

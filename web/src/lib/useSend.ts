@@ -7,6 +7,7 @@ import { api, MessageOut, SendBody, SendMediaBody } from "../api/client";
 import { absDateTime } from "./dates";
 import { editMessages } from "./optimistic";
 import { swapTrailing } from "./emoticons";
+import { shrinkImage } from "./shrinkImage";
 import { useDraft } from "./usePersisted";
 import { useBridgeStatus } from "./useBridgeStatus";
 
@@ -320,8 +321,8 @@ export function useSend(
       api.send(chatId, body),
   });
   const mediaMutation = useMutation({
-    mutationFn: ({ chatId, body }: { chatId: string; body: SendMediaBody }) =>
-      api.sendMedia(chatId, body),
+    mutationFn: async ({ chatId, body }: { chatId: string; body: SendMediaBody }) =>
+      api.sendMedia(chatId, { ...body, file: await shrinkImage(body.file) }),
   });
   // Destructured, so the functions that call them do not change with every
   // render of the mutation objects (see the react-compiler-traps note).
@@ -376,10 +377,15 @@ export function useSend(
       : enqueueMedia({ chatId: req.chatId, body: req.media });
     posted.then(
       () => patchPending(msgId, (p) => ({ ...p, queued: true })),
-      () => {
+      (e: unknown) => {
         clearTimeout(expiry.current.get(msgId));
         expiry.current.delete(msgId);
-        patchPending(msgId, (p) => ({ ...p, msg: { ...p.msg, status: "failed" } }));
+        // fetch throws a TypeError when the server can't be reached. Its text
+        // ("Failed to fetch") explains nothing.
+        const send_error =
+          e instanceof Error && !(e instanceof TypeError) ? e.message : undefined;
+        patchPending(msgId, (p) => (
+          { ...p, msg: { ...p.msg, status: "failed", send_error } }));
       },
     );
     // Stop waiting eventually. The real row usually lands well inside this and
